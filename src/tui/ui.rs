@@ -1,5 +1,6 @@
 use crate::core::model::{EntryState, Occupant, PackageStatus};
-use crate::tui::app::{App, Focus, Level, Mode, PaneAreas};
+use crate::tui::app::{filter_haystack, App, Focus, Level, Mode, PaneAreas};
+use crate::tui::fuzzy::Fuzzy;
 use crate::tui::keymap::{self, Cmd, Scope, KEYMAP};
 use crate::tui::theme;
 use ratatui::{
@@ -35,7 +36,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     match &app.mode {
         Mode::Help => draw_help(f, app.help_scroll),
         Mode::Confirm(_) => draw_confirm(f, app),
-        Mode::Normal => {}
+        Mode::Normal | Mode::Filter => {}
     }
 }
 
@@ -57,9 +58,13 @@ fn status_badge(status: PackageStatus) -> (&'static str, Style) {
 }
 
 fn draw_packages(f: &mut Frame, app: &mut App, area: Rect) {
-    let active = app.focus == Focus::Packages && app.mode == Mode::Normal;
+    let active = app.focus == Focus::Packages && matches!(app.mode, Mode::Normal | Mode::Filter);
+    let mut fuzzy = (!app.filter.is_empty()).then(|| Fuzzy::new(app.filter.text()));
+    let matched = Style::default()
+        .fg(theme::WARN)
+        .add_modifier(Modifier::BOLD);
     let mut items = Vec::new();
-    for pkg in &app.packages {
+    for pkg in app.visible_packages() {
         let (icon, style) = if !pkg.tracked && pkg.known.is_none() {
             // Not in the app catalog: may be app state rather than config.
             ("?", Style::default().fg(theme::DIM))
@@ -71,16 +76,41 @@ fn draw_packages(f: &mut Frame, app: &mut App, area: Rect) {
         } else {
             Style::default().fg(theme::DIM)
         };
-        items.push(ListItem::new(Line::from(vec![
-            Span::styled(format!("{icon} "), style),
-            Span::styled(pkg.name.clone(), name_style),
-        ])));
+        let mut spans = vec![Span::styled(format!("{icon} "), style)];
+        // Highlight matched characters of the name (the haystack starts with it).
+        let hits = fuzzy
+            .as_mut()
+            .map(|f| f.indices(&filter_haystack(pkg)))
+            .unwrap_or_default();
+        for (i, ch) in pkg.name.chars().enumerate() {
+            let s = if hits.binary_search(&i).is_ok() {
+                matched
+            } else {
+                name_style
+            };
+            spans.push(Span::styled(ch.to_string(), s));
+        }
+        items.push(ListItem::new(Line::from(spans)));
     }
     let tracked = app.packages.iter().filter(|p| p.tracked).count();
-    let title = format!(" [1] Packages {tracked}/{} ", app.packages.len());
+    let title = if app.filter.is_empty() {
+        format!(" [1] Packages {tracked}/{} ", app.packages.len())
+    } else {
+        format!(
+            " [1] Packages {}/{} · /{} ",
+            app.visible.len(),
+            app.packages.len(),
+            app.filter.text()
+        )
+    };
     let list = if items.is_empty() {
+        let msg = if app.filter.is_empty() {
+            "No configs found"
+        } else {
+            "No matches (Esc clears the filter)"
+        };
         List::new(vec![ListItem::new(Span::styled(
-            "No configs found",
+            msg,
             Style::default().fg(theme::DIM),
         ))])
     } else {
@@ -198,6 +228,27 @@ fn hint(key: &str, label: &str) -> [Span<'static>; 2] {
 fn draw_status_bar(f: &mut Frame, app: &App, area: Rect) {
     let mut spans: Vec<Span> = Vec::new();
     match &app.mode {
+        Mode::Filter => {
+            spans.push(Span::styled(" / ", Style::default().fg(theme::KEY)));
+            // Show the text with a block cursor.
+            let text: Vec<char> = app.filter.text().chars().collect();
+            let cur = app.filter.cursor();
+            let before: String = text[..cur].iter().collect();
+            let at: String = text.get(cur).map_or(" ".into(), |c| c.to_string());
+            let after: String = text
+                .get(cur + 1..)
+                .map_or(String::new(), |t| t.iter().collect());
+            spans.push(Span::raw(before));
+            spans.push(Span::styled(
+                at,
+                Style::default().add_modifier(Modifier::REVERSED),
+            ));
+            spans.push(Span::raw(after));
+            spans.push(Span::raw("  "));
+            spans.extend(hint("enter", "keep"));
+            spans.extend(hint("esc", "clear"));
+            spans.extend(hint("↑/↓", "move"));
+        }
         Mode::Confirm(_) => {
             spans.extend(hint("y/enter", "confirm"));
             spans.extend(hint("n/esc", "cancel"));

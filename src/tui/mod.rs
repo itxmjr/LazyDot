@@ -1,6 +1,8 @@
 //! Terminal front end.
 
 pub mod app;
+pub mod fuzzy;
+pub mod input;
 pub mod keymap;
 pub mod theme;
 pub mod ui;

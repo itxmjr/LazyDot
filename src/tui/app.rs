@@ -3,6 +3,8 @@
 use crate::config::Config;
 use crate::core::model::{Entry, Package, PackageStatus};
 use crate::core::{ops, scan, Plan};
+use crate::tui::fuzzy::Fuzzy;
+use crate::tui::input::{InputEvent, LineInput};
 use crate::tui::keymap::{self, Cmd};
 use ratatui::crossterm::event::{
     KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
@@ -27,6 +29,8 @@ pub enum Mode {
     Normal,
     Help,
     Confirm(Plan),
+    /// Typing in the `/` filter.
+    Filter,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,6 +68,10 @@ enum Op {
 pub struct App {
     pub config: Config,
     pub packages: Vec<Package>,
+    /// Indices into `packages` that pass the filter, in display order.
+    /// `package_state` selects within this list.
+    pub visible: Vec<usize>,
+    pub filter: LineInput,
     pub package_state: ListState,
     pub file_state: ListState,
     pub focus: Focus,
@@ -83,6 +91,8 @@ impl App {
         let mut app = Self {
             config,
             packages: Vec::new(),
+            visible: Vec::new(),
+            filter: LineInput::default(),
             package_state: ListState::default(),
             file_state: ListState::default(),
             focus: Focus::Packages,
@@ -122,7 +132,36 @@ impl App {
     pub fn selected_package(&self) -> Option<&Package> {
         self.package_state
             .selected()
-            .and_then(|i| self.packages.get(i))
+            .and_then(|i| self.visible.get(i))
+            .and_then(|&p| self.packages.get(p))
+    }
+
+    /// Packages shown in the list (after the filter), in order.
+    pub fn visible_packages(&self) -> impl Iterator<Item = &Package> {
+        self.visible.iter().filter_map(|&i| self.packages.get(i))
+    }
+
+    /// Recompute `visible` from the filter text, keeping the selected
+    /// package selected if it still matches.
+    fn apply_filter(&mut self) {
+        let keep = self.selected_package().map(|p| (p.name.clone(), p.tracked));
+        let mut fuzzy = Fuzzy::new(self.filter.text());
+        self.visible = self
+            .packages
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| fuzzy.score(&filter_haystack(p)).is_some())
+            .map(|(i, _)| i)
+            .collect();
+        let idx = keep.and_then(|key| self.position_visible(&key));
+        self.select_package(idx.or(Some(0)));
+    }
+
+    fn position_visible(&self, (name, tracked): &(String, bool)) -> Option<usize> {
+        let pkgs: Vec<&Package> = self.visible_packages().collect();
+        pkgs.iter()
+            .position(|p| &p.name == name && p.tracked == *tracked)
+            .or_else(|| pkgs.iter().position(|p| &p.name == name))
     }
 
     pub fn selected_entry(&self) -> Option<&Entry> {
@@ -143,20 +182,20 @@ impl App {
     /// Rescan disk, keeping the selected package (by name) when possible.
     pub fn refresh(&mut self) {
         let keep = self.selected_package().map(|p| (p.name.clone(), p.tracked));
+        let previous = self.package_state.selected();
         self.packages = scan::scan(&self.config);
+        let mut fuzzy = Fuzzy::new(self.filter.text());
+        self.visible = (0..self.packages.len())
+            .filter(|&i| fuzzy.score(&filter_haystack(&self.packages[i])).is_some())
+            .collect();
         let idx = keep
-            .and_then(|(name, tracked)| {
-                self.packages
-                    .iter()
-                    .position(|p| p.name == name && p.tracked == tracked)
-                    .or_else(|| self.packages.iter().position(|p| p.name == name))
-            })
-            .or_else(|| self.package_state.selected());
+            .and_then(|key| self.position_visible(&key))
+            .or(previous);
         self.select_package(idx);
     }
 
     fn select_package(&mut self, idx: Option<usize>) {
-        let len = self.packages.len();
+        let len = self.visible.len();
         let idx = if len == 0 {
             None
         } else {
@@ -179,7 +218,7 @@ impl App {
 
     fn move_selection(&mut self, delta: isize) {
         let (len, current) = match self.focus {
-            Focus::Packages => (self.packages.len(), self.package_state.selected()),
+            Focus::Packages => (self.visible.len(), self.package_state.selected()),
             Focus::Files => (
                 self.selected_package().map_or(0, |p| p.entries.len()),
                 self.file_state.selected(),
@@ -247,6 +286,26 @@ impl App {
                 }
                 _ => self.mode = Mode::Confirm(plan),
             },
+            Mode::Filter => match key.code {
+                // Arrows still move through the narrowed list while typing.
+                KeyCode::Down => {
+                    self.move_selection(1);
+                    self.mode = Mode::Filter;
+                }
+                KeyCode::Up => {
+                    self.move_selection(-1);
+                    self.mode = Mode::Filter;
+                }
+                _ => match self.filter.handle(key) {
+                    InputEvent::Submit => {}
+                    InputEvent::Cancel => self.clear_filter(),
+                    InputEvent::Edited => {
+                        self.apply_filter();
+                        self.mode = Mode::Filter;
+                    }
+                    InputEvent::Ignored => self.mode = Mode::Filter,
+                },
+            },
             Mode::Normal => {
                 if let Some(cmd) = keymap::lookup(&key) {
                     self.run_cmd(cmd);
@@ -272,9 +331,16 @@ impl App {
                     Focus::Files => Focus::Packages,
                 }
             }
-            // Nothing to cancel in normal mode yet (filter and folder
-            // navigation will use this). Deliberately does not quit.
-            Cmd::Cancel => {}
+            // Clears an active filter. Deliberately never quits.
+            Cmd::Cancel => {
+                if !self.filter.is_empty() {
+                    self.clear_filter();
+                }
+            }
+            Cmd::Filter => {
+                self.focus = Focus::Packages;
+                self.mode = Mode::Filter;
+            }
             Cmd::Down => self.move_selection(1),
             Cmd::Up => self.move_selection(-1),
             Cmd::Top => self.jump(false),
@@ -312,6 +378,11 @@ impl App {
                 .any(|p| p.tracked && p.status() != PackageStatus::Stowed),
             _ => true,
         }
+    }
+
+    fn clear_filter(&mut self) {
+        self.filter.clear();
+        self.apply_filter();
     }
 
     fn half_page(&self) -> i32 {
@@ -371,7 +442,7 @@ impl App {
                 }
                 let idx = state.offset() + usize::from(ev.row - area.y - 1);
                 match focus {
-                    Focus::Packages if idx < self.packages.len() => self.select_package(Some(idx)),
+                    Focus::Packages if idx < self.visible.len() => self.select_package(Some(idx)),
                     Focus::Files
                         if idx < self.selected_package().map_or(0, |p| p.entries.len()) =>
                     {
@@ -387,7 +458,7 @@ impl App {
     /// Move selection without wrapping (used for mouse wheel).
     fn step_selection(&mut self, delta: isize) {
         let (len, current) = match self.focus {
-            Focus::Packages => (self.packages.len(), self.package_state.selected()),
+            Focus::Packages => (self.visible.len(), self.package_state.selected()),
             Focus::Files => (
                 self.selected_package().map_or(0, |p| p.entries.len()),
                 self.file_state.selected(),
@@ -468,6 +539,15 @@ impl App {
             Err(e) => self.push_log(Level::Error, format!("{e:#}")),
         }
         self.refresh();
+    }
+}
+
+/// What the filter matches against: the package name, then the app's
+/// display name (so `/neo` finds `nvim`).
+pub fn filter_haystack(p: &Package) -> String {
+    match p.known {
+        Some(app) => format!("{} {}", p.name, app.display),
+        None => p.name.clone(),
     }
 }
 
@@ -704,6 +784,78 @@ mod tests {
         assert!(app.cmd_available(Cmd::Adopt));
         assert!(!app.cmd_available(Cmd::Stow));
         assert!(!app.cmd_available(Cmd::Unstow));
+    }
+
+    fn type_str(app: &mut App, s: &str) {
+        for c in s.chars() {
+            app.handle_key(key(c));
+        }
+    }
+
+    fn visible_names(app: &App) -> Vec<String> {
+        app.visible_packages().map(|p| p.name.clone()).collect()
+    }
+
+    #[test]
+    fn filter_narrows_matches_display_names_and_clears() {
+        let (_dir, mut app) = app_with(&["nvim", "kitty", "helix", "mystery"]);
+        app.handle_key(key('/'));
+        assert_eq!(app.mode, Mode::Filter);
+        type_str(&mut app, "neo"); // matches nvim's display name "Neovim"
+        assert_eq!(visible_names(&app), vec!["nvim"]);
+        assert_eq!(app.selected_package().unwrap().name, "nvim");
+
+        // Enter keeps the filter and returns to normal mode; keys work again.
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(app.mode, Mode::Normal);
+        assert_eq!(visible_names(&app), vec!["nvim"]);
+        app.handle_key(key('j')); // wraps within the single match
+        assert_eq!(app.selected_package().unwrap().name, "nvim");
+
+        // Esc in normal mode clears it, without quitting.
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        assert!(!app.should_quit);
+        assert_eq!(app.visible.len(), 4);
+        assert_eq!(
+            app.selected_package().unwrap().name,
+            "nvim",
+            "selection kept"
+        );
+    }
+
+    #[test]
+    fn filter_with_no_matches_and_arrows_while_typing() {
+        let (_dir, mut app) = app_with(&["alacritty", "atuin", "kitty"]);
+        app.handle_key(key('/'));
+        type_str(&mut app, "a");
+        assert_eq!(app.visible.len(), 2, "{:?}", visible_names(&app));
+        app.handle_key(KeyEvent::from(KeyCode::Down));
+        assert_eq!(app.mode, Mode::Filter, "arrows don't leave the filter");
+        assert_eq!(app.selected_package().unwrap().name, "atuin");
+        // Typing 'j' while filtering is text, not "move down".
+        type_str(&mut app, "zzz");
+        assert!(app.visible.is_empty());
+        assert!(app.selected_package().is_none());
+        for c in ['a', 's', 'R'] {
+            app.handle_key(key(c)); // typed into the filter, no panic, no action
+        }
+        assert_eq!(app.filter.text(), "azzzasR");
+        // Esc while typing clears and leaves filter mode.
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        assert_eq!(app.mode, Mode::Normal);
+        assert_eq!(app.visible.len(), 3);
+    }
+
+    #[test]
+    fn filter_survives_rescan_and_actions() {
+        let (_dir, mut app) = app_with(&["nvim", "kitty"]);
+        app.handle_key(key('/'));
+        type_str(&mut app, "kit");
+        app.handle_key(KeyEvent::from(KeyCode::Enter));
+        app.handle_key(key('a'));
+        app.handle_key(key('y'));
+        assert_eq!(visible_names(&app), vec!["kitty"]);
+        assert!(app.selected_package().unwrap().tracked);
     }
 
     #[test]
