@@ -14,6 +14,7 @@ exclude = ["/.github", "/assets"]
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }
+clap_complete = "4"
 dirs = "7"
 ratatui = "0.30"
 
