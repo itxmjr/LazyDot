@@ -89,7 +89,8 @@ Press `?` inside LazyDot for the same list. The mouse works too: the wheel scrol
 | `1` | Focus the packages pane |
 | `2` | Focus the files pane |
 | `Tab` / `h` / `l` / `←` / `→` | Switch pane |
-| `Esc` | Close popup or cancel |
+| `/` | Filter packages (fuzzy) |
+| `Esc` | Clear the filter, close popup or cancel |
 | `j` / `↓` | Move down |
 | `k` / `↑` | Move up |
 | `g` / `Home` | Jump to top |
@@ -103,6 +104,7 @@ Press `?` inside LazyDot for the same list. The mouse works too: the wheel scrol
 | `S` | Stow every package in the repo |
 | `u` / `D` | Unstow: remove links (repo untouched) |
 | `R` | Restore: move files back out of the repo |
+
 
 
 ### Status icons

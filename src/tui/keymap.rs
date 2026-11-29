@@ -15,6 +15,7 @@ pub enum Cmd {
     FocusPackages,
     FocusFiles,
     NextPane,
+    Filter,
     Cancel,
     Down,
     Up,
@@ -176,9 +177,16 @@ pub const KEYMAP: &[Binding] = &[
     ),
     bind!(
         Global,
+        Filter,
+        [k('/')],
+        "Filter packages (fuzzy)",
+        "filter"
+    ),
+    bind!(
+        Global,
         Cancel,
         [code(KeyCode::Esc)],
-        "Close popup or cancel"
+        "Clear the filter, close popup or cancel"
     ),
     bind!(Lists, Down, [k('j'), code(KeyCode::Down)], "Move down"),
     bind!(Lists, Up, [k('k'), code(KeyCode::Up)], "Move up"),
@@ -286,6 +294,7 @@ mod tests {
         Cmd::FocusPackages,
         Cmd::FocusFiles,
         Cmd::NextPane,
+        Cmd::Filter,
         Cmd::Cancel,
         Cmd::Down,
         Cmd::Up,
