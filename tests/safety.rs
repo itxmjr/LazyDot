@@ -368,3 +368,35 @@ fn folder_holding_tracked_files_is_not_listed_twice() {
         env.home().join(".config/nvim/init.lua")
     );
 }
+
+/// Stowing onto a machine without ~/.config must not turn ~/.config itself
+/// into a symlink into one package (GNU Stow's "folding" trap).
+#[test]
+fn fresh_machine_without_dot_config_creates_real_container_dirs() {
+    let env = Env::new();
+    fs::remove_dir(env.home().join(".config")).unwrap();
+    env.write(&env.repo().join("nvim/.config/nvim/init.lua"), "nvim");
+    env.write(&env.repo().join("kitty/.config/kitty/kitty.conf"), "kitty");
+    env.write(&env.repo().join("scripts/.local/bin/hello"), "#!/bin/sh");
+
+    for name in ["nvim", "kitty", "scripts"] {
+        let pkg = env.pkg(name, true);
+        assert_eq!(pkg.status(), PackageStatus::Unstowed, "{name}");
+        ops::plan_stow(&env.config, &pkg).execute().unwrap();
+    }
+
+    let config_dir = env.home().join(".config");
+    assert!(config_dir.is_dir() && !config_dir.is_symlink());
+    assert!(env.home().join(".config/nvim").is_symlink());
+    assert!(env.home().join(".config/kitty").is_symlink());
+    assert!(!env.home().join(".local").is_symlink());
+    assert!(!env.home().join(".local/bin").is_symlink());
+    assert!(env.home().join(".local/bin/hello").is_symlink());
+    for name in ["nvim", "kitty", "scripts"] {
+        assert_eq!(
+            env.pkg(name, true).status(),
+            PackageStatus::Stowed,
+            "{name}"
+        );
+    }
+}

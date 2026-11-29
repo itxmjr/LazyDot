@@ -53,6 +53,23 @@ const KNOWN_HOME_FILES: &[&str] = &[
     ".zshenv",
 ];
 
+/// Folders under $HOME shared by many apps. They are never "folded" into a
+/// single symlink: if one is missing it is created as a real directory and
+/// the package's contents are linked inside it. Without this, stowing one
+/// package on a fresh machine would turn all of ~/.config into a link into
+/// that package.
+const SHARED_CONTAINERS: &[&str] = &[
+    ".cache",
+    ".config",
+    ".local",
+    ".local/bin",
+    ".local/share",
+    ".local/state",
+    "Library",
+    "Library/Application Support",
+    "Library/Preferences",
+];
+
 /// Repo entries that are never treated as package contents (Stow ignores these too).
 const IGNORED_REPO_NAMES: &[&str] = &[".git", ".stow-local-ignore", ".DS_Store"];
 
@@ -97,7 +114,8 @@ pub fn scan_repo(config: &Config) -> Vec<Package> {
         .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
         .map(|e| {
             let mut entries = Vec::new();
-            collect_units(&e.path(), &config.home_dir, &mut entries);
+            let home = &config.home_dir;
+            collect_units(&e.path(), home, home, &mut entries);
             Package {
                 name: e.file_name().to_string_lossy().into_owned(),
                 tracked: true,
@@ -112,7 +130,7 @@ pub fn scan_repo(config: &Config) -> Vec<Package> {
 /// Walk a package directory like Stow does: descend while the matching home
 /// path is a real directory; otherwise the node is a single link unit
 /// (a file, or a whole "folded" directory).
-fn collect_units(src_dir: &Path, target_dir: &Path, out: &mut Vec<Entry>) {
+fn collect_units(src_dir: &Path, target_dir: &Path, home: &Path, out: &mut Vec<Entry>) {
     let Ok(read) = fs::read_dir(src_dir) else {
         return;
     };
@@ -134,8 +152,11 @@ fn collect_units(src_dir: &Path, target_dir: &Path, out: &mut Vec<Entry>) {
             .map(|m| m.is_dir())
             .unwrap_or(false);
 
-        if source_is_real_dir && target_is_real_dir {
-            collect_units(&source, &target, out);
+        let missing_shared_container =
+            !fs_ops::exists_no_follow(&target) && is_shared_container(&target, home);
+
+        if source_is_real_dir && (target_is_real_dir || missing_shared_container) {
+            collect_units(&source, &target, home, out);
         } else {
             let state = classify(&source, &target);
             out.push(Entry {
@@ -145,6 +166,12 @@ fn collect_units(src_dir: &Path, target_dir: &Path, out: &mut Vec<Entry>) {
             });
         }
     }
+}
+
+fn is_shared_container(target: &Path, home: &Path) -> bool {
+    target
+        .strip_prefix(home)
+        .is_ok_and(|rel| SHARED_CONTAINERS.iter().any(|c| rel == Path::new(c)))
 }
 
 /// Determine the state of one repo file versus its home location.
