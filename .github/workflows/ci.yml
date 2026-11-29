@@ -44,6 +44,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.88
+      # Pin via input, not the action ref, so Dependabot doesn't "upgrade" the MSRV.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.88" # keep in sync with rust-version in Cargo.toml
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --locked
