@@ -115,7 +115,7 @@ pub fn scan_repo(config: &Config) -> Vec<Package> {
         .map(|e| {
             let mut entries = Vec::new();
             let home = &config.home_dir;
-            collect_units(&e.path(), home, home, &mut entries);
+            collect_units(&e.path(), home, home, config.folding, &mut entries);
             Package {
                 name: e.file_name().to_string_lossy().into_owned(),
                 tracked: true,
@@ -130,7 +130,7 @@ pub fn scan_repo(config: &Config) -> Vec<Package> {
 /// Walk a package directory like Stow does: descend while the matching home
 /// path is a real directory; otherwise the node is a single link unit
 /// (a file, or a whole "folded" directory).
-fn collect_units(src_dir: &Path, target_dir: &Path, home: &Path, out: &mut Vec<Entry>) {
+fn collect_units(src_dir: &Path, target_dir: &Path, home: &Path, fold: bool, out: &mut Vec<Entry>) {
     let Ok(read) = fs::read_dir(src_dir) else {
         return;
     };
@@ -152,11 +152,13 @@ fn collect_units(src_dir: &Path, target_dir: &Path, home: &Path, out: &mut Vec<E
             .map(|m| m.is_dir())
             .unwrap_or(false);
 
-        let missing_shared_container =
-            !fs_ops::exists_no_follow(&target) && is_shared_container(&target, home);
+        // A missing folder is linked as a whole ("folded") unless folding is
+        // off or it's a shared container like ~/.config.
+        let unfold_missing =
+            !fs_ops::exists_no_follow(&target) && (!fold || is_shared_container(&target, home));
 
-        if source_is_real_dir && (target_is_real_dir || missing_shared_container) {
-            collect_units(&source, &target, home, out);
+        if source_is_real_dir && (target_is_real_dir || unfold_missing) {
+            collect_units(&source, &target, home, fold, out);
         } else {
             let state = classify(&source, &target);
             out.push(Entry {
@@ -165,6 +167,32 @@ fn collect_units(src_dir: &Path, target_dir: &Path, home: &Path, out: &mut Vec<E
                 state,
             });
         }
+    }
+}
+
+/// A package name for an arbitrary path in $HOME: skip shared containers,
+/// then use the first remaining component without its leading dot.
+/// `~/.ssh/config` → `ssh`, `~/.local/bin` → `bin`, `~/.config/foo/x` → `foo`.
+fn package_name_for(path: &Path, home: &Path) -> String {
+    let rel = path.strip_prefix(home).unwrap_or(path);
+    let container = SHARED_CONTAINERS
+        .iter()
+        .map(Path::new)
+        .filter(|c| rel.starts_with(c) && rel != *c)
+        .max_by_key(|c| c.components().count());
+    let rest = container.map_or(rel, |c| rel.strip_prefix(c).unwrap_or(rel));
+    let first = rest
+        .components()
+        .next()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let name = first.trim_start_matches('.');
+    if name.is_empty() {
+        rel.file_name()
+            .map(|n| n.to_string_lossy().trim_start_matches('.').to_string())
+            .unwrap_or_else(|| "home".into())
+    } else {
+        name.to_string()
     }
 }
 
@@ -222,10 +250,18 @@ pub fn discover(config: &Config) -> Vec<Package> {
         }
     }
 
+    // Extra paths from the config file's `scan` list.
+    for path in &config.extra_scan {
+        if fs_ops::exists_no_follow(path) && !found.iter().any(|(_, p)| p == path) {
+            found.push((package_name_for(path, home), path.clone()));
+        }
+    }
+
     found
         .into_iter()
         .filter(|(_, path)| {
-            !fs_ops::is_within(path, &config.dotfiles_repo)
+            !config.is_ignored(path)
+                && !fs_ops::is_within(path, &config.dotfiles_repo)
                 && !fs_ops::is_within(&config.dotfiles_repo, path)
                 && !fs_ops::is_within(path, &config.backup_dir)
         })
@@ -246,4 +282,25 @@ pub fn discover(config: &Config) -> Vec<Package> {
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn package_names_for_extra_paths() {
+        let h = Path::new("/h");
+        assert_eq!(package_name_for(Path::new("/h/.ssh/config"), h), "ssh");
+        assert_eq!(package_name_for(Path::new("/h/.local/bin"), h), "bin");
+        assert_eq!(
+            package_name_for(Path::new("/h/.local/bin/hello"), h),
+            "hello"
+        );
+        assert_eq!(
+            package_name_for(Path::new("/h/.config/foo/x.toml"), h),
+            "foo"
+        );
+        assert_eq!(package_name_for(Path::new("/h/.vimrc"), h), "vimrc");
+    }
 }

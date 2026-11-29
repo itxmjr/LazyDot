@@ -322,6 +322,8 @@ fn cli_status_and_dry_run_work_against_fake_home() {
     let out = std::process::Command::new(bin)
         .env("HOME", env.home())
         .env_remove("XDG_STATE_HOME")
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("LAZYDOT_CONFIG")
         .env_remove("LAZYDOT_REPO")
         .args(["--dry-run", "adopt", "nvim"])
         .output()
@@ -338,6 +340,8 @@ fn cli_status_and_dry_run_work_against_fake_home() {
     let out = std::process::Command::new(bin)
         .env("HOME", env.home())
         .env_remove("XDG_STATE_HOME")
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("LAZYDOT_CONFIG")
         .env_remove("LAZYDOT_REPO")
         .arg("status")
         .output()
@@ -348,6 +352,8 @@ fn cli_status_and_dry_run_work_against_fake_home() {
     let out = std::process::Command::new(bin)
         .env("HOME", env.home())
         .env_remove("XDG_STATE_HOME")
+        .env_remove("XDG_CONFIG_HOME")
+        .env_remove("LAZYDOT_CONFIG")
         .args(["stow", "does-not-exist"])
         .output()
         .unwrap();
@@ -399,4 +405,94 @@ fn fresh_machine_without_dot_config_creates_real_container_dirs() {
             "{name}"
         );
     }
+}
+
+#[test]
+fn config_ignore_hides_and_scan_adds_candidates() {
+    let env = Env::new();
+    env.write(&env.home().join(".config/discord/settings.json"), "{}");
+    env.write(&env.home().join(".config/nvim/init.lua"), "x");
+    env.write(&env.home().join(".ssh/config"), "Host *");
+    let file = lazydot::config::parse(
+        r#"
+        ignore = ["~/.config/discord"]
+        scan = ["~/.ssh/config", "~/does-not-exist"]
+        "#,
+    )
+    .unwrap();
+    let config = env.config.clone().with_file(&file).unwrap();
+    let names: Vec<String> = scan::scan(&config).into_iter().map(|p| p.name).collect();
+    assert!(names.contains(&"nvim".to_string()));
+    assert!(names.contains(&"ssh".to_string()), "{names:?}");
+    assert!(!names.contains(&"discord".to_string()));
+
+    // Adopting a single scanned file keeps its path under the package.
+    let ssh = scan::scan(&config)
+        .into_iter()
+        .find(|p| p.name == "ssh")
+        .unwrap();
+    ops::plan_adopt(&config, &ssh).execute().unwrap();
+    assert!(env.repo().join("ssh/.ssh/config").is_file());
+    assert!(env.home().join(".ssh/config").is_symlink());
+    assert!(env.home().join(".ssh").is_dir() && !env.home().join(".ssh").is_symlink());
+}
+
+#[test]
+fn folding_off_links_files_individually() {
+    let env = Env::new();
+    env.write(&env.repo().join("nvim/.config/nvim/init.lua"), "a");
+    env.write(&env.repo().join("nvim/.config/nvim/lua/plugins.lua"), "b");
+    let mut config = env.config.clone();
+    config.folding = false;
+
+    let pkg = scan::scan(&config)
+        .into_iter()
+        .find(|p| p.name == "nvim" && p.tracked)
+        .unwrap();
+    assert_eq!(pkg.entries.len(), 2, "one entry per file");
+    ops::plan_stow(&config, &pkg).execute().unwrap();
+    assert!(!env.home().join(".config/nvim").is_symlink());
+    assert!(env.home().join(".config/nvim/init.lua").is_symlink());
+    assert!(env.home().join(".config/nvim/lua/plugins.lua").is_symlink());
+}
+
+#[test]
+fn cli_config_init_path_and_bad_config() {
+    let env = Env::new();
+    let bin = env!("CARGO_BIN_EXE_lazydot");
+    let cfg_home = env.home().join("xdg");
+    let run = |args: &[&str]| {
+        std::process::Command::new(bin)
+            .env("HOME", env.home())
+            .env("XDG_CONFIG_HOME", &cfg_home)
+            .env_remove("XDG_STATE_HOME")
+            .env_remove("LAZYDOT_REPO")
+            .env_remove("LAZYDOT_CONFIG")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let out = run(&["config", "path"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains("not created yet"));
+    assert!(run(&["config", "init"]).status.success());
+    let file = cfg_home.join("lazydot/config.toml");
+    assert!(file.is_file());
+    assert!(
+        !run(&["config", "init"]).status.success(),
+        "never overwrites"
+    );
+
+    // The repo setting from the file is used...
+    fs::write(&file, "repo = \"~/my-dots\"\n").unwrap();
+    let out = run(&["status"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains("~/my-dots"));
+    // ...but --repo wins.
+    let out = run(&["--repo", "/tmp/elsewhere", "status"]);
+    assert!(String::from_utf8_lossy(&out.stdout).contains("/tmp/elsewhere"));
+
+    // A typo is a clear error, not silently ignored.
+    fs::write(&file, "rpeo = \"x\"\n").unwrap();
+    let out = run(&["status"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("rpeo"));
 }
