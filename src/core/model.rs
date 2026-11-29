@@ -1,3 +1,4 @@
+use crate::core::apps::AppInfo;
 use std::path::PathBuf;
 
 /// What is sitting at a home path that a repo file wants to occupy.
@@ -64,6 +65,8 @@ pub struct Package {
     pub name: String,
     /// True when the package exists in the dotfiles repo.
     pub tracked: bool,
+    /// The matching entry from the built-in app catalog, if any.
+    pub known: Option<&'static AppInfo>,
     pub entries: Vec<Entry>,
 }
 
@@ -109,6 +112,7 @@ mod tests {
         let mut p = Package {
             name: "x".into(),
             tracked: true,
+            known: None,
             entries: vec![],
         };
         assert_eq!(p.status(), PackageStatus::Unstowed);

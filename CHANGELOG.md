@@ -12,6 +12,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `1` / `2` focus the packages / files pane.
 - `lazydot completions <shell>` prints completions for bash, zsh, fish, elvish and PowerShell (#8).
 - The help popup is grouped by section and scrolls with `j` / `k`.
+- Built-in catalog of about 50 known apps (`data/apps.toml`). Each app's files are grouped into one package (`zsh` = `.zshrc` + `.zshenv` + `~/.config/zsh`), known apps are listed first with their display name, and other folders are marked `?`. Adds WezTerm, Ghostty and Zed (#1), hides many more cache/state folders (#2), and makes adding an app a one-entry PR (#10).
+- `ui.show_unknown = false` lists only known apps.
 - Config file `~/.config/lazydot/config.toml` with `repo`, `ignore` globs, extra `scan` paths, `stow.folding` and `ui.mouse`. `lazydot config init` writes a commented starter file, `lazydot config path` shows its location, and `--config` / `LAZYDOT_CONFIG` point at another file. Unknown keys are errors (#9).
 
 ### Fixed
@@ -20,6 +22,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Changed
 - All keybindings live in one table (`src/tui/keymap.rs`); the help popup, status-bar hints and README table are generated from it, and a test keeps the README in sync (#3).
 - **`Esc` no longer quits.** It closes popups and cancels; use `q` or `Ctrl-c` to quit.
+- Untracked `~/.bashrc` is now offered as the `bash` package (with `.bash_profile` etc.) instead of `bashrc`. Existing repos keep their package names and keep working.
 
 ## [0.2.0] - 2026-11-25
 
