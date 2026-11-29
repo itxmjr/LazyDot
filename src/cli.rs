@@ -3,7 +3,7 @@
 use crate::config::Config;
 use crate::core::model::{EntryState, Package};
 use crate::core::{ops, scan, Plan};
-use anyhow::{bail, Result};
+use anyhow::{bail, Context, Result};
 use clap::{CommandFactory, Parser, Subcommand};
 use clap_complete::Shell;
 use std::path::PathBuf;
@@ -20,6 +20,10 @@ pub struct Cli {
     /// Path to the dotfiles repo [default: ~/.dotfiles]
     #[arg(long, global = true, env = "LAZYDOT_REPO", value_name = "PATH")]
     pub repo: Option<PathBuf>,
+
+    /// Config file to use [default: ~/.config/lazydot/config.toml]
+    #[arg(long, global = true, env = "LAZYDOT_CONFIG", value_name = "FILE")]
+    pub config: Option<PathBuf>,
 
     /// Show what would change without touching any files
     #[arg(long, global = true)]
@@ -61,6 +65,17 @@ pub enum Command {
     },
     /// Print a shell completion script, e.g. `lazydot completions zsh > _lazydot`
     Completions { shell: Shell },
+    /// Show or create the config file
+    #[command(subcommand)]
+    Config(ConfigCommand),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ConfigCommand {
+    /// Print the config file location and whether it exists
+    Path,
+    /// Write a commented starter config (never overwrites)
+    Init,
 }
 
 pub fn run(cli: Cli) -> Result<()> {
@@ -73,11 +88,17 @@ pub fn run(cli: Cli) -> Result<()> {
         );
         return Ok(());
     }
-    let config = Config::load(cli.repo)?;
+    if let Some(Command::Config(sub)) = &cli.command {
+        return run_config(sub, cli.config.clone());
+    }
+    let config = Config::load(cli.repo, cli.config)?;
+    for warning in &config.warnings {
+        eprintln!("warning: {warning}");
+    }
     let Some(command) = cli.command else {
         let opts = crate::tui::Options {
             dry_run: cli.dry_run,
-            mouse: !cli.no_mouse,
+            mouse: config.mouse && !cli.no_mouse,
         };
         return crate::tui::run(config, opts);
     };
@@ -128,7 +149,7 @@ pub fn run(cli: Cli) -> Result<()> {
             cli.dry_run,
             ops::plan_unstow,
         ),
-        Command::Completions { .. } => unreachable!("handled above"),
+        Command::Completions { .. } | Command::Config(_) => unreachable!("handled above"),
         Command::Restore { packages: names } => run_plans(
             &config,
             &packages,
@@ -138,6 +159,26 @@ pub fn run(cli: Cli) -> Result<()> {
             ops::plan_restore,
         ),
     }
+}
+
+fn run_config(sub: &ConfigCommand, explicit: Option<PathBuf>) -> Result<()> {
+    let home = dirs::home_dir().context("could not determine your home directory")?;
+    let path = explicit.unwrap_or_else(|| crate::config::default_config_path(&home));
+    match sub {
+        ConfigCommand::Path => {
+            let state = if path.exists() {
+                "exists"
+            } else {
+                "not created yet; run `lazydot config init`"
+            };
+            println!("{} ({state})", path.display());
+        }
+        ConfigCommand::Init => {
+            crate::config::write_template(&path)?;
+            println!("wrote {}", path.display());
+        }
+    }
+    Ok(())
 }
 
 fn find<'a>(packages: &'a [Package], name: &str, tracked: bool) -> Option<&'a Package> {

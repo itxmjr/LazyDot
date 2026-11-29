@@ -12,6 +12,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 - `1` / `2` focus the packages / files pane.
 - `lazydot completions <shell>` prints completions for bash, zsh, fish, elvish and PowerShell (#8).
 - The help popup is grouped by section and scrolls with `j` / `k`.
+- Config file `~/.config/lazydot/config.toml` with `repo`, `ignore` globs, extra `scan` paths, `stow.folding` and `ui.mouse`. `lazydot config init` writes a commented starter file, `lazydot config path` shows its location, and `--config` / `LAZYDOT_CONFIG` point at another file. Unknown keys are errors (#9).
 
 ### Fixed
 - Stowing on a machine without `~/.config` (or `~/.local/bin`, `~/Library/...`) no longer turns that whole folder into a symlink into one package. Shared folders are created as real directories and packages are linked inside them.

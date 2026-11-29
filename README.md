@@ -111,14 +111,39 @@ Press `?` inside LazyDot for the same list. The mouse works too: the wheel scrol
 
 ## ⚙️ Configuration
 
+LazyDot works without a config file. To customize it, create one:
+
+```bash
+lazydot config init   # writes a commented starter file
+lazydot config path   # shows where it lives
+```
+
+The file lives at `$XDG_CONFIG_HOME/lazydot/config.toml` (usually `~/.config/lazydot/config.toml`, on Linux and macOS):
+
+```toml
+repo = "~/.dotfiles"                          # where your dotfiles repo lives
+ignore = ["~/.config/discord", "**/Cache/**"] # hide from discovery (globs)
+scan = ["~/.ssh/config", "~/.local/bin"]      # extra paths to offer for adoption
+
+[stow]
+folding = true   # link whole folders when possible; false = link files one by one
+
+[ui]
+mouse = true
+```
+
 | Setting | Default | Description |
 |---|---|---|
-| `--repo <PATH>` / `LAZYDOT_REPO` | `~/.dotfiles` | Location of your dotfiles repo |
+| `repo` / `--repo` / `LAZYDOT_REPO` | `~/.dotfiles` | Location of your dotfiles repo (flag and env var win over the file) |
+| `ignore` | `[]` | Paths hidden from discovery. `~/...` and `/...` are absolute, anything else is relative to your home folder |
+| `scan` | `[]` | Extra files or folders inside your home folder to offer for adoption |
+| `stow.folding` | `true` | GNU Stow tree folding. Shared folders like `~/.config` and `~/.local/bin` are never folded |
+| `ui.mouse` / `--no-mouse` | `true` | Mouse support in the TUI |
+| `--config` / `LAZYDOT_CONFIG` | | Use a different config file |
 | `--dry-run` | off | Show plans without changing files |
-| `--no-mouse` | off | Don't capture the mouse |
-| Backups | `$XDG_STATE_HOME/lazydot/backups/<timestamp>/` (`~/.local/state/...`) | Where files that were in the way are moved |
+| Backups | `$XDG_STATE_HOME/lazydot/backups/<timestamp>/` | Where files that were in the way are moved |
 
-A config file with ignore patterns and extra scan paths is planned. See the [roadmap](ROADMAP.md).
+Unknown keys are reported as errors, so a typo never silently does nothing.
 
 ## 📂 Project Structure
 

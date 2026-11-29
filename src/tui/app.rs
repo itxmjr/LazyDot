@@ -106,6 +106,13 @@ impl App {
                 app.packages.len() - tracked
             ),
         );
+        if let Some(path) = app.config.config_file.clone() {
+            let shown = app.config.display_path(&path);
+            app.push_log(Level::Info, format!("Config: {shown}"));
+        }
+        for warning in app.config.warnings.clone() {
+            app.push_log(Level::Warn, warning);
+        }
         if dry_run {
             app.push_log(Level::Warn, "Dry-run mode: no changes will be made");
         }
