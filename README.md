@@ -44,6 +44,17 @@ Prerequisites: Linux or macOS, and Rust 1.88+ if you build from source.
    cargo install --path .
    ```
 
+3. Optional: enable shell completions:
+
+   ```bash
+   # zsh (any directory on your $fpath)
+   lazydot completions zsh > ~/.zfunc/_lazydot
+   # bash
+   lazydot completions bash > ~/.local/share/bash-completion/completions/lazydot
+   # fish
+   lazydot completions fish > ~/.config/fish/completions/lazydot.fish
+   ```
+
 ## 🎮 Usage
 
 1. Open the TUI:
@@ -68,19 +79,31 @@ Prerequisites: Linux or macOS, and Rust 1.88+ if you build from source.
 
 ### Keybindings
 
+Press `?` inside LazyDot for the same list. The mouse works too: the wheel scrolls and a click selects (run with `--no-mouse` to keep your terminal's own text selection; most terminals also allow selection while holding `Shift`).
+
 | Key | Action |
 |---|---|
-| `j` / `k`, `↓` / `↑` | Move selection |
-| `g` / `G` | Jump to top / bottom |
-| `h` / `l`, `Tab` | Switch between packages and files |
-| `J` / `K`, `PgDn` / `PgUp` | Scroll preview |
+| `q` / `Ctrl-c` | Quit |
+| `?` | Show keybindings |
+| `r` | Rescan disk |
+| `1` | Focus the packages pane |
+| `2` | Focus the files pane |
+| `Tab` / `h` / `l` / `←` / `→` | Switch pane |
+| `Esc` | Close popup or cancel |
+| `j` / `↓` | Move down |
+| `k` / `↑` | Move up |
+| `g` / `Home` | Jump to top |
+| `G` / `End` | Jump to bottom |
+| `J` / `PgDn` | Scroll preview down |
+| `K` / `PgUp` | Scroll preview up |
+| `Ctrl-d` | Scroll preview half a page down |
+| `Ctrl-u` | Scroll preview half a page up |
 | `a` | Adopt: move into the repo and symlink back |
-| `s` | Stow: link repo files into `$HOME` (conflicts are backed up) |
+| `s` | Stow: link repo files into $HOME (conflicts are backed up) |
+| `S` | Stow every package in the repo |
 | `u` / `D` | Unstow: remove links (repo untouched) |
 | `R` | Restore: move files back out of the repo |
-| `r` | Rescan |
-| `?` | Help |
-| `q` / `Esc` / `Ctrl-c` | Quit |
+
 
 ### Status icons
 
@@ -92,6 +115,7 @@ Prerequisites: Linux or macOS, and Rust 1.88+ if you build from source.
 |---|---|---|
 | `--repo <PATH>` / `LAZYDOT_REPO` | `~/.dotfiles` | Location of your dotfiles repo |
 | `--dry-run` | off | Show plans without changing files |
+| `--no-mouse` | off | Don't capture the mouse |
 | Backups | `$XDG_STATE_HOME/lazydot/backups/<timestamp>/` (`~/.local/state/...`) | Where files that were in the way are moved |
 
 A config file with ignore patterns and extra scan paths is planned. See the [roadmap](ROADMAP.md).

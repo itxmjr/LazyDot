@@ -1,5 +1,6 @@
 use crate::core::model::{EntryState, Occupant, PackageStatus};
-use crate::tui::app::{App, Focus, Level, Mode};
+use crate::tui::app::{App, Focus, Level, Mode, PaneAreas};
+use crate::tui::keymap::{self, Cmd, Scope, KEYMAP};
 use crate::tui::theme;
 use ratatui::{
     layout::{Constraint, Layout, Rect},
@@ -20,6 +21,11 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     .areas(main);
     let [preview, log] = Layout::vertical([Constraint::Min(5), Constraint::Length(8)]).areas(right);
 
+    app.areas = PaneAreas {
+        packages: left,
+        files: middle,
+        preview,
+    };
     draw_packages(f, app, left);
     draw_entries(f, app, middle);
     draw_preview(f, app, preview);
@@ -27,7 +33,7 @@ pub fn draw(f: &mut Frame, app: &mut App) {
     draw_status_bar(f, app, status);
 
     match &app.mode {
-        Mode::Help => draw_help(f),
+        Mode::Help => draw_help(f, app.help_scroll),
         Mode::Confirm(_) => draw_confirm(f, app),
         Mode::Normal => {}
     }
@@ -183,24 +189,20 @@ fn draw_status_bar(f: &mut Frame, app: &App, area: Rect) {
             spans.extend(hint("y/enter", "confirm"));
             spans.extend(hint("n/esc", "cancel"));
         }
-        Mode::Help => spans.extend(hint("esc", "close")),
+        Mode::Help => {
+            spans.extend(hint("j/k", "scroll"));
+            spans.extend(hint("esc", "close"));
+        }
         Mode::Normal => {
-            match app.selected_package().map(|p| p.status()) {
-                Some(PackageStatus::Untracked) => spans.extend(hint("a", "adopt")),
-                Some(PackageStatus::Stowed) => {
-                    spans.extend(hint("u", "unstow"));
-                    spans.extend(hint("R", "restore"));
-                }
-                Some(_) => {
-                    spans.extend(hint("s", "stow"));
-                    spans.extend(hint("u", "unstow"));
-                    spans.extend(hint("R", "restore"));
-                }
-                None => {}
+            // Context actions first, then the always-available ones.
+            let (context, global): (Vec<_>, Vec<_>) = KEYMAP
+                .iter()
+                .filter(|b| b.hint.is_some() && app.cmd_available(b.cmd))
+                .partition(|b| b.scope == Scope::Packages);
+            // KEYMAP lists Quit first; the bar reads better ending with it.
+            for b in context.into_iter().chain(global.into_iter().rev()) {
+                spans.extend(hint(&b.primary(), b.hint.unwrap_or_default()));
             }
-            spans.extend(hint("r", "rescan"));
-            spans.extend(hint("?", "help"));
-            spans.extend(hint("q", "quit"));
         }
     }
     let version = format!(
@@ -272,30 +274,45 @@ fn draw_confirm(f: &mut Frame, app: &App) {
     );
 }
 
-const HELP: &[(&str, &str)] = &[
-    ("j / k  ↓ / ↑", "Move selection"),
-    ("g / G", "Jump to top / bottom"),
-    ("h / l  Tab", "Switch between packages and files"),
-    ("J / K  PgDn / PgUp", "Scroll preview"),
-    ("a", "Adopt: move into repo and symlink back"),
-    ("s", "Stow: link repo files into $HOME (backs up conflicts)"),
-    ("u / D", "Unstow: remove symlinks (repo untouched)"),
-    ("R", "Restore: move files back out of the repo"),
-    ("r", "Rescan disk"),
-    ("?", "Toggle this help"),
-    ("q / Esc / Ctrl-c", "Quit"),
-];
-
-fn draw_help(f: &mut Frame) {
-    let mut lines: Vec<Line> = HELP
-        .iter()
-        .map(|(k, d)| {
-            Line::from(vec![
-                Span::styled(format!("{k:<20}"), Style::default().fg(theme::KEY)),
-                Span::raw(*d),
-            ])
-        })
-        .collect();
+fn draw_help(f: &mut Frame, scroll: u16) {
+    let key_style = Style::default().fg(theme::KEY);
+    let heading = Style::default()
+        .fg(theme::ACCENT)
+        .add_modifier(Modifier::BOLD);
+    let mut lines: Vec<Line> = Vec::new();
+    let mut scope = None;
+    for b in KEYMAP {
+        if scope != Some(b.scope) {
+            if scope.is_some() {
+                lines.push(Line::from(""));
+            }
+            lines.push(Line::from(Span::styled(b.scope.title(), heading)));
+            scope = Some(b.scope);
+        }
+        lines.push(Line::from(vec![
+            Span::styled(format!("  {:<26}", b.keys_label()), key_style),
+            Span::raw(b.desc),
+        ]));
+    }
+    lines.push(Line::from(""));
+    lines.push(Line::from(vec![
+        Span::styled("Dialogs  ", heading),
+        Span::styled("y", key_style),
+        Span::raw("/"),
+        Span::styled("Enter", key_style),
+        Span::raw(" confirm  "),
+        Span::styled("n", key_style),
+        Span::raw("/"),
+        Span::styled("Esc", key_style),
+        Span::raw(" cancel"),
+    ]));
+    lines.push(Line::from(vec![
+        Span::styled("Mouse    ", heading),
+        Span::raw(format!(
+            "wheel scrolls, click selects ({} to focus a pane)",
+            keymap::binding(Cmd::FocusPackages).keys_label()
+        )),
+    ]));
     lines.push(Line::from(""));
     lines.push(Line::from(vec![
         Span::styled("✓", Style::default().fg(theme::ACCENT)),
@@ -309,10 +326,14 @@ fn draw_help(f: &mut Frame) {
         Span::styled("+", Style::default().fg(theme::DIM)),
         Span::raw(" untracked"),
     ]));
-    let area = centered(f.area(), 76, lines.len() as u16 + 2);
+    let height = (lines.len() as u16 + 2).min(f.area().height.saturating_sub(2));
+    let max_scroll = (lines.len() as u16 + 2).saturating_sub(height);
+    let area = centered(f.area(), 90, height);
     f.render_widget(Clear, area);
     f.render_widget(
-        Paragraph::new(lines).block(panel(" Keybindings ".into(), true)),
+        Paragraph::new(lines)
+            .block(panel(" Keybindings ".into(), true))
+            .scroll((scroll.min(max_scroll), 0)),
         area,
     );
 }

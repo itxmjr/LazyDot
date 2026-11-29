@@ -3,7 +3,11 @@
 use crate::config::Config;
 use crate::core::model::{Entry, Package, PackageStatus};
 use crate::core::{ops, scan, Plan};
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crate::tui::keymap::{self, Cmd};
+use ratatui::crossterm::event::{
+    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
+use ratatui::layout::{Position, Rect};
 use ratatui::widgets::ListState;
 use std::fs;
 use std::io::Read;
@@ -39,6 +43,16 @@ pub struct LogLine {
     pub text: String,
 }
 
+/// Screen areas from the last draw, used for mouse hit-testing and paging.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PaneAreas {
+    pub packages: Rect,
+    pub files: Rect,
+    pub preview: Rect,
+}
+
+const MOUSE_SCROLL_LINES: u16 = 3;
+
 #[derive(Debug, Clone, Copy)]
 enum Op {
     Adopt,
@@ -56,6 +70,9 @@ pub struct App {
     pub mode: Mode,
     pub preview: String,
     pub preview_scroll: u16,
+    pub help_scroll: u16,
+    /// Filled in by `ui::draw` every frame.
+    pub areas: PaneAreas,
     pub log: Vec<LogLine>,
     pub dry_run: bool,
     pub should_quit: bool,
@@ -72,6 +89,8 @@ impl App {
             mode: Mode::Normal,
             preview: String::new(),
             preview_scroll: 0,
+            help_scroll: 0,
+            areas: PaneAreas::default(),
             log: Vec::new(),
             dry_run,
             should_quit: false,
@@ -197,18 +216,23 @@ impl App {
 
     pub fn handle_key(&mut self, key: KeyEvent) {
         if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
+            // Ctrl-c always quits, whatever popup is open.
             self.should_quit = true;
             return;
         }
         match std::mem::replace(&mut self.mode, Mode::Normal) {
-            Mode::Help => {
-                if !matches!(
-                    key.code,
-                    KeyCode::Esc | KeyCode::Char('?') | KeyCode::Char('q')
-                ) {
+            Mode::Help => match key.code {
+                KeyCode::Esc | KeyCode::Char('?') | KeyCode::Char('q') => self.help_scroll = 0,
+                KeyCode::Char('j') | KeyCode::Down => {
+                    self.help_scroll = self.help_scroll.saturating_add(1);
                     self.mode = Mode::Help;
                 }
-            }
+                KeyCode::Char('k') | KeyCode::Up => {
+                    self.help_scroll = self.help_scroll.saturating_sub(1);
+                    self.mode = Mode::Help;
+                }
+                _ => self.mode = Mode::Help,
+            },
             Mode::Confirm(plan) => match key.code {
                 KeyCode::Char('y') | KeyCode::Enter => self.execute(plan),
                 KeyCode::Char('n') | KeyCode::Esc | KeyCode::Char('q') => {
@@ -216,45 +240,177 @@ impl App {
                 }
                 _ => self.mode = Mode::Confirm(plan),
             },
-            Mode::Normal => self.handle_normal_key(key),
+            Mode::Normal => {
+                if let Some(cmd) = keymap::lookup(&key) {
+                    self.run_cmd(cmd);
+                }
+            }
         }
     }
 
-    fn handle_normal_key(&mut self, key: KeyEvent) {
-        match key.code {
-            KeyCode::Char('q') | KeyCode::Esc => self.should_quit = true,
-            KeyCode::Char('?') => self.mode = Mode::Help,
-            KeyCode::Down | KeyCode::Char('j') => self.move_selection(1),
-            KeyCode::Up | KeyCode::Char('k') => self.move_selection(-1),
-            KeyCode::Char('g') | KeyCode::Home => self.jump(false),
-            KeyCode::Char('G') | KeyCode::End => self.jump(true),
-            KeyCode::Tab
-            | KeyCode::BackTab
-            | KeyCode::Left
-            | KeyCode::Right
-            | KeyCode::Char('h')
-            | KeyCode::Char('l') => {
-                self.focus = match self.focus {
-                    Focus::Packages => Focus::Files,
-                    Focus::Files => Focus::Packages,
-                };
-            }
-            KeyCode::PageDown | KeyCode::Char('J') => {
-                self.preview_scroll = self.preview_scroll.saturating_add(10)
-            }
-            KeyCode::PageUp | KeyCode::Char('K') => {
-                self.preview_scroll = self.preview_scroll.saturating_sub(10)
-            }
-            KeyCode::Char('r') => {
+    /// Execute a normal-mode command. Every [`Cmd`] is handled here.
+    pub fn run_cmd(&mut self, cmd: Cmd) {
+        match cmd {
+            Cmd::Quit => self.should_quit = true,
+            Cmd::Help => self.mode = Mode::Help,
+            Cmd::Rescan => {
                 self.refresh();
                 self.push_log(Level::Info, "Rescanned");
             }
-            KeyCode::Char('a') => self.propose(Op::Adopt),
-            KeyCode::Char('s') => self.propose(Op::Stow),
-            KeyCode::Char('u') | KeyCode::Char('D') => self.propose(Op::Unstow),
-            KeyCode::Char('R') => self.propose(Op::Restore),
+            Cmd::FocusPackages => self.focus = Focus::Packages,
+            Cmd::FocusFiles => self.focus = Focus::Files,
+            Cmd::NextPane => {
+                self.focus = match self.focus {
+                    Focus::Packages => Focus::Files,
+                    Focus::Files => Focus::Packages,
+                }
+            }
+            // Nothing to cancel in normal mode yet (filter and folder
+            // navigation will use this). Deliberately does not quit.
+            Cmd::Cancel => {}
+            Cmd::Down => self.move_selection(1),
+            Cmd::Up => self.move_selection(-1),
+            Cmd::Top => self.jump(false),
+            Cmd::Bottom => self.jump(true),
+            Cmd::PreviewDown => self.scroll_preview(10),
+            Cmd::PreviewUp => self.scroll_preview(-10),
+            Cmd::HalfPageDown => self.scroll_preview(self.half_page()),
+            Cmd::HalfPageUp => self.scroll_preview(-self.half_page()),
+            Cmd::Adopt => self.propose(Op::Adopt),
+            Cmd::Stow => self.propose(Op::Stow),
+            Cmd::StowAll => self.propose_stow_all(),
+            Cmd::Unstow => self.propose(Op::Unstow),
+            Cmd::Restore => self.propose(Op::Restore),
+        }
+    }
+
+    /// Is this command meaningful for the current selection? Drives the
+    /// context-sensitive hints in the status bar.
+    pub fn cmd_available(&self, cmd: Cmd) -> bool {
+        let status = self.selected_package().map(|p| p.status());
+        match cmd {
+            Cmd::Adopt => status == Some(PackageStatus::Untracked),
+            Cmd::Stow => matches!(
+                status,
+                Some(PackageStatus::Unstowed | PackageStatus::Partial | PackageStatus::Conflict)
+            ),
+            Cmd::Unstow => matches!(
+                status,
+                Some(PackageStatus::Stowed | PackageStatus::Partial | PackageStatus::Conflict)
+            ),
+            Cmd::Restore => status.is_some_and(|s| s != PackageStatus::Untracked),
+            Cmd::StowAll => self
+                .packages
+                .iter()
+                .any(|p| p.tracked && p.status() != PackageStatus::Stowed),
+            _ => true,
+        }
+    }
+
+    fn half_page(&self) -> i32 {
+        (i32::from(self.areas.preview.height.saturating_sub(2)) / 2).max(1)
+    }
+
+    fn scroll_preview(&mut self, delta: i32) {
+        let lines = self.preview.lines().count() as i32;
+        let visible = i32::from(self.areas.preview.height.saturating_sub(2));
+        let max = (lines - visible).max(0);
+        let next = (i32::from(self.preview_scroll) + delta).clamp(0, max);
+        self.preview_scroll = next as u16;
+    }
+
+    pub fn handle_mouse(&mut self, ev: MouseEvent) {
+        if self.mode != Mode::Normal {
+            return;
+        }
+        let pos = Position::new(ev.column, ev.row);
+        let a = self.areas;
+        let pane = if a.packages.contains(pos) {
+            Some(Focus::Packages)
+        } else if a.files.contains(pos) {
+            Some(Focus::Files)
+        } else {
+            None
+        };
+        let in_preview = a.preview.contains(pos);
+        let lines = MOUSE_SCROLL_LINES as isize;
+
+        match ev.kind {
+            MouseEventKind::ScrollDown | MouseEventKind::ScrollUp => {
+                let dir = if ev.kind == MouseEventKind::ScrollDown {
+                    1
+                } else {
+                    -1
+                };
+                if in_preview {
+                    self.scroll_preview(dir * i32::from(MOUSE_SCROLL_LINES));
+                } else if let Some(focus) = pane {
+                    self.focus = focus;
+                    for _ in 0..lines {
+                        self.step_selection(dir as isize);
+                    }
+                }
+            }
+            MouseEventKind::Down(MouseButton::Left) => {
+                let Some(focus) = pane else { return };
+                self.focus = focus;
+                let (area, state) = match focus {
+                    Focus::Packages => (a.packages, &self.package_state),
+                    Focus::Files => (a.files, &self.file_state),
+                };
+                // Row 0 of the area is the border; rows map onto the scrolled list.
+                if ev.row <= area.y || ev.row + 1 >= area.y + area.height {
+                    return;
+                }
+                let idx = state.offset() + usize::from(ev.row - area.y - 1);
+                match focus {
+                    Focus::Packages if idx < self.packages.len() => self.select_package(Some(idx)),
+                    Focus::Files
+                        if idx < self.selected_package().map_or(0, |p| p.entries.len()) =>
+                    {
+                        self.select_file(Some(idx))
+                    }
+                    _ => {}
+                }
+            }
             _ => {}
         }
+    }
+
+    /// Move selection without wrapping (used for mouse wheel).
+    fn step_selection(&mut self, delta: isize) {
+        let (len, current) = match self.focus {
+            Focus::Packages => (self.packages.len(), self.package_state.selected()),
+            Focus::Files => (
+                self.selected_package().map_or(0, |p| p.entries.len()),
+                self.file_state.selected(),
+            ),
+        };
+        if len == 0 {
+            return;
+        }
+        let next = (current.unwrap_or(0) as isize + delta).clamp(0, len as isize - 1) as usize;
+        if Some(next) == current {
+            return;
+        }
+        match self.focus {
+            Focus::Packages => self.select_package(Some(next)),
+            Focus::Files => self.select_file(Some(next)),
+        }
+    }
+
+    fn propose_stow_all(&mut self) {
+        let mut all = Plan::new("Stow all packages");
+        for pkg in self.packages.iter().filter(|p| p.tracked) {
+            let plan = ops::plan_stow(&self.config, pkg);
+            all.actions.extend(plan.actions);
+            all.skipped.extend(plan.skipped);
+        }
+        if all.is_noop() {
+            self.push_log(Level::Warn, "Stow all: everything is already stowed");
+            return;
+        }
+        self.mode = Mode::Confirm(all);
     }
 
     fn propose(&mut self, op: Op) {
@@ -366,7 +522,6 @@ fn render_preview(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ratatui::crossterm::event::KeyEvent;
     use std::fs;
 
     fn key(c: char) -> KeyEvent {
@@ -444,6 +599,104 @@ mod tests {
         let bin = dir.path().join("bin");
         fs::write(&bin, [0u8, 1, 2, 3]).unwrap();
         assert!(render_preview(&bin).starts_with("Binary file"));
+    }
+
+    #[test]
+    fn esc_does_not_quit_but_q_and_ctrl_c_do() {
+        let (_dir, mut app) = app_with(&["nvim"]);
+        app.handle_key(KeyEvent::from(KeyCode::Esc));
+        assert!(!app.should_quit);
+        app.handle_key(key('?'));
+        app.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+        assert!(app.should_quit, "Ctrl-c quits even from a popup");
+        let (_dir, mut app) = app_with(&["nvim"]);
+        app.handle_key(key('q'));
+        assert!(app.should_quit);
+    }
+
+    #[test]
+    fn half_page_scroll_is_clamped() {
+        let (dir, mut app) = app_with(&["big"]);
+        let lines: String = (0..100).map(|i| format!("line {i}\n")).collect();
+        fs::write(dir.path().join("home/.config/big/conf"), lines).unwrap();
+        app.focus = Focus::Files;
+        app.update_preview();
+        app.preview = render_preview(&dir.path().join("home/.config/big/conf"));
+        app.areas.preview = Rect::new(0, 0, 40, 22); // 20 visible lines
+        app.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+        assert_eq!(app.preview_scroll, 10);
+        for _ in 0..20 {
+            app.handle_key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+        }
+        assert_eq!(app.preview_scroll, 80, "stops at the last full page");
+        app.handle_key(KeyEvent::new(KeyCode::Char('u'), KeyModifiers::CONTROL));
+        assert_eq!(app.preview_scroll, 70);
+    }
+
+    fn mouse(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {
+        MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn mouse_click_selects_and_wheel_scrolls() {
+        let (_dir, mut app) = app_with(&["a", "b", "c", "d"]);
+        app.areas = PaneAreas {
+            packages: Rect::new(0, 0, 20, 10),
+            files: Rect::new(20, 0, 20, 10),
+            preview: Rect::new(40, 0, 40, 10),
+        };
+        // Row 0 is the border; row 3 is the third item.
+        app.handle_mouse(mouse(MouseEventKind::Down(MouseButton::Left), 5, 3));
+        assert_eq!(app.package_state.selected(), Some(2));
+        // Clicking the border or past the end does nothing.
+        app.handle_mouse(mouse(MouseEventKind::Down(MouseButton::Left), 5, 0));
+        app.handle_mouse(mouse(MouseEventKind::Down(MouseButton::Left), 5, 8));
+        assert_eq!(app.package_state.selected(), Some(2));
+        // The wheel moves without wrapping.
+        app.handle_mouse(mouse(MouseEventKind::ScrollDown, 5, 5));
+        assert_eq!(app.package_state.selected(), Some(3));
+        app.handle_mouse(mouse(MouseEventKind::ScrollUp, 5, 5));
+        assert_eq!(app.package_state.selected(), Some(0));
+        // Clicking the files pane focuses it.
+        app.handle_mouse(mouse(MouseEventKind::Down(MouseButton::Left), 25, 1));
+        assert_eq!(app.focus, Focus::Files);
+    }
+
+    #[test]
+    fn stow_all_links_every_tracked_package() {
+        let (dir, mut app) = app_with(&[]);
+        let repo = dir.path().join("home/.dotfiles");
+        for p in ["nvim", "kitty"] {
+            let d = repo.join(p).join(".config").join(p);
+            fs::create_dir_all(&d).unwrap();
+            fs::write(d.join("conf"), "x").unwrap();
+        }
+        app.refresh();
+        assert!(app.cmd_available(Cmd::StowAll));
+        app.handle_key(key('S'));
+        let Mode::Confirm(plan) = &app.mode else {
+            panic!("expected a confirm dialog")
+        };
+        assert_eq!(plan.actions.len(), 2);
+        app.handle_key(key('y'));
+        assert!(app
+            .packages
+            .iter()
+            .all(|p| p.status() == PackageStatus::Stowed));
+        assert!(!app.cmd_available(Cmd::StowAll));
+    }
+
+    #[test]
+    fn status_hints_follow_selection() {
+        let (_dir, app) = app_with(&["nvim"]);
+        assert!(app.cmd_available(Cmd::Adopt));
+        assert!(!app.cmd_available(Cmd::Stow));
+        assert!(!app.cmd_available(Cmd::Unstow));
     }
 
     #[test]

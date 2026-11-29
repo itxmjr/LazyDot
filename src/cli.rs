@@ -4,7 +4,8 @@ use crate::config::Config;
 use crate::core::model::{EntryState, Package};
 use crate::core::{ops, scan, Plan};
 use anyhow::{bail, Result};
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
+use clap_complete::Shell;
 use std::path::PathBuf;
 
 #[derive(Debug, Parser)]
@@ -23,6 +24,10 @@ pub struct Cli {
     /// Show what would change without touching any files
     #[arg(long, global = true)]
     pub dry_run: bool,
+
+    /// Don't capture the mouse (keeps the terminal's own text selection)
+    #[arg(long)]
+    pub no_mouse: bool,
 
     #[command(subcommand)]
     pub command: Option<Command>,
@@ -54,12 +59,27 @@ pub enum Command {
         #[arg(required = true)]
         packages: Vec<String>,
     },
+    /// Print a shell completion script, e.g. `lazydot completions zsh > _lazydot`
+    Completions { shell: Shell },
 }
 
 pub fn run(cli: Cli) -> Result<()> {
+    if let Some(Command::Completions { shell }) = cli.command {
+        clap_complete::generate(
+            shell,
+            &mut Cli::command(),
+            "lazydot",
+            &mut std::io::stdout(),
+        );
+        return Ok(());
+    }
     let config = Config::load(cli.repo)?;
     let Some(command) = cli.command else {
-        return crate::tui::run(config, cli.dry_run);
+        let opts = crate::tui::Options {
+            dry_run: cli.dry_run,
+            mouse: !cli.no_mouse,
+        };
+        return crate::tui::run(config, opts);
     };
     let packages = scan::scan(&config);
 
@@ -108,6 +128,7 @@ pub fn run(cli: Cli) -> Result<()> {
             cli.dry_run,
             ops::plan_unstow,
         ),
+        Command::Completions { .. } => unreachable!("handled above"),
         Command::Restore { packages: names } => run_plans(
             &config,
             &packages,

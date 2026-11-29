@@ -5,6 +5,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Added
+- Mouse support: the wheel scrolls lists and the preview, a click selects and focuses a pane. `--no-mouse` turns it off (#4).
+- `Ctrl-d` / `Ctrl-u` scroll the preview by half a page (#5).
+- `S` stows every package in the repo at once.
+- `1` / `2` focus the packages / files pane.
+- `lazydot completions <shell>` prints completions for bash, zsh, fish, elvish and PowerShell (#8).
+- The help popup is grouped by section and scrolls with `j` / `k`.
+
+### Fixed
+- Stowing on a machine without `~/.config` (or `~/.local/bin`, `~/Library/...`) no longer turns that whole folder into a symlink into one package. Shared folders are created as real directories and packages are linked inside them.
+
+### Changed
+- All keybindings live in one table (`src/tui/keymap.rs`); the help popup, status-bar hints and README table are generated from it, and a test keeps the README in sync (#3).
+- **`Esc` no longer quits.** It closes popups and cancels; use `q` or `Ctrl-c` to quit.
+
 ## [0.2.0] - 2026-11-25
 
 A safety-focused rewrite. **Upgrading from 0.1.x is strongly recommended.**
