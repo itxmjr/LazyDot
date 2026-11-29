@@ -60,7 +60,12 @@ fn draw_packages(f: &mut Frame, app: &mut App, area: Rect) {
     let active = app.focus == Focus::Packages && app.mode == Mode::Normal;
     let mut items = Vec::new();
     for pkg in &app.packages {
-        let (icon, style) = status_badge(pkg.status());
+        let (icon, style) = if !pkg.tracked && pkg.known.is_none() {
+            // Not in the app catalog: may be app state rather than config.
+            ("?", Style::default().fg(theme::DIM))
+        } else {
+            status_badge(pkg.status())
+        };
         let name_style = if pkg.tracked {
             Style::default()
         } else {
@@ -125,7 +130,15 @@ fn draw_entries(f: &mut Frame, app: &mut App, area: Rect) {
         })
         .unwrap_or_default();
     let title = match app.selected_package() {
-        Some(p) => format!(" [2] {} · {} ", p.name, p.status().label()),
+        Some(p) => match p.known {
+            Some(app) => format!(
+                " [2] {} ({}) · {} ",
+                p.name,
+                app.display,
+                p.status().label()
+            ),
+            None => format!(" [2] {} · {} ", p.name, p.status().label()),
+        },
         None => " [2] Files ".to_string(),
     };
     f.render_stateful_widget(
@@ -324,7 +337,9 @@ fn draw_help(f: &mut Frame, scroll: u16) {
         Span::styled("!", Style::default().fg(theme::ERROR)),
         Span::raw(" conflict  "),
         Span::styled("+", Style::default().fg(theme::DIM)),
-        Span::raw(" untracked"),
+        Span::raw(" untracked  "),
+        Span::styled("?", Style::default().fg(theme::DIM)),
+        Span::raw(" not a known app"),
     ]));
     let height = (lines.len() as u16 + 2).min(f.area().height.saturating_sub(2));
     let max_scroll = (lines.len() as u16 + 2).saturating_sub(height);

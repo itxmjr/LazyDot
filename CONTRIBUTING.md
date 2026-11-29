@@ -33,6 +33,8 @@ CI runs the same commands on Linux and macOS.
 | Path | What lives there |
 |---|---|
 | `src/core/model.rs` | `Package`, `Entry`, `EntryState`, `PackageStatus` |
+| `data/apps.toml` | Built-in catalog of known apps and ignored `~/.config` folders |
+| `src/core/apps.rs` | Loads and validates the catalog |
 | `src/core/scan.rs` | Walks the repo like GNU Stow, classifies links, discovers untracked configs in `$HOME` |
 | `src/core/ops.rs` | Turns an intent (adopt / stow / unstow / restore) into a `Plan`. **Never touches disk.** |
 | `src/core/plan.rs` | Executes a `Plan` step by step and rolls back on failure |
@@ -50,7 +52,7 @@ CI runs the same commands on Linux and macOS.
 
 ## Good first contributions
 
-- **Add a known config location or ignore entry**: edit `IGNORED_CONFIG_DIRS` or `KNOWN_HOME_FILES` in `src/core/scan.rs` and add a test.
+- **Add an app or hide a noisy folder**: edit [`data/apps.toml`](data/apps.toml). Each `[[app]]` lists the app's config paths; `[ignore] config_dirs` hides `~/.config` folders that hold caches or app state. `cargo test` checks the file (sorted names, `~/` paths, no overlaps).
 - Look at issues labeled [`good first issue`](https://github.com/itxmjr/LazyDot/labels/good%20first%20issue) and [`help wanted`](https://github.com/itxmjr/LazyDot/labels/help%20wanted).
 - Comment on an issue before starting so nobody duplicates work.
 

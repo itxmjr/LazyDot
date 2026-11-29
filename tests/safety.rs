@@ -67,7 +67,7 @@ fn adopt_dir_and_rc_file_then_scan_reports_stowed() {
     );
     env.write(&env.home().join(".bashrc"), "export A=1");
 
-    for name in ["nvim", "bashrc"] {
+    for name in ["nvim", "bash"] {
         ops::plan_adopt(&env.config, &env.pkg(name, false))
             .execute()
             .unwrap();
@@ -85,11 +85,12 @@ fn adopt_dir_and_rc_file_then_scan_reports_stowed() {
         fs::read_to_string(env.home().join(".config/nvim/init.lua")).unwrap(),
         "vim.o.number = true"
     );
-    assert_eq!(env.pkg("bashrc", true).status(), PackageStatus::Stowed);
+    assert_eq!(env.pkg("bash", true).status(), PackageStatus::Stowed);
+    assert!(env.repo().join("bash/.bashrc").is_file());
     // Adopted things no longer show up as untracked candidates.
     assert!(scan::scan(&env.config)
         .iter()
-        .all(|p| p.tracked || (p.name != "nvim" && p.name != "bashrc")));
+        .all(|p| p.tracked || (p.name != "nvim" && p.name != "bash")));
 }
 
 /// C1: stowing a repo-only package on a fresh machine used to move the repo
@@ -209,17 +210,24 @@ fn c4_failure_at_later_step_undoes_earlier_steps() {
     let env = Env::new();
     env.write(&env.home().join(".zshrc"), "zsh");
     env.write(&env.home().join(".config/zsh/aliases"), "alias");
-    // Build a combined plan for two packages so the 2nd one fails after the 1st succeeded.
-    let mut plan = ops::plan_adopt(&env.config, &env.pkg("zshrc", false));
-    plan.actions
-        .extend(ops::plan_adopt(&env.config, &env.pkg("zsh", false)).actions);
+    // Both files belong to the known `zsh` app: one package, two entries.
+    let pkg = env.pkg("zsh", false);
+    assert_eq!(pkg.entries.len(), 2);
+    let plan = ops::plan_adopt(&env.config, &pkg);
+    assert_eq!(plan.actions.len(), 4, "move + link per entry");
+    // The second entry's destination appears after planning, so step 3 fails
+    // after steps 1-2 (the ~/.zshrc adopt) already succeeded.
     env.write(&env.repo().join("zsh/.config/zsh"), "blocker");
 
-    assert!(plan.execute().is_err());
+    let err = plan.execute().unwrap_err().to_string();
+    assert!(err.contains("step 3"), "{err}");
     let zshrc = env.home().join(".zshrc");
-    assert!(!zshrc.is_symlink(), "first package's adopt must be undone");
+    assert!(
+        !zshrc.is_symlink(),
+        "the first entry's adopt must be undone"
+    );
     assert_eq!(fs::read_to_string(&zshrc).unwrap(), "zsh");
-    assert!(!env.repo().join("zshrc/.zshrc").exists());
+    assert!(!env.repo().join("zsh/.zshrc").exists());
 }
 
 #[test]
@@ -495,4 +503,66 @@ fn cli_config_init_path_and_bad_config() {
     let out = run(&["status"]);
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("rpeo"));
+}
+
+#[test]
+fn known_apps_group_their_files_into_one_package() {
+    let env = Env::new();
+    env.write(&env.home().join(".zshrc"), "rc");
+    env.write(&env.home().join(".zshenv"), "env");
+    env.write(&env.home().join(".wezterm.lua"), "return {}");
+    env.write(&env.home().join(".config/ghostty/config"), "font-size = 12");
+    env.write(&env.home().join(".config/Code/User/settings.json"), "{}");
+    env.write(&env.home().join(".config/Code/CachedData/blob"), "junk");
+    env.write(&env.home().join(".config/mystery-app/state"), "?");
+
+    let pkgs = scan::scan(&env.config);
+    let get = |n: &str| pkgs.iter().find(|p| p.name == n);
+
+    let zsh = get("zsh").expect("zsh");
+    assert_eq!(zsh.entries.len(), 2);
+    assert_eq!(zsh.known.map(|a| a.display.as_str()), Some("Zsh"));
+    assert!(get("zshrc").is_none() && get("zshenv").is_none());
+    assert!(get("wezterm").is_some(), "#1: ~/.wezterm.lua");
+    assert!(get("ghostty").is_some(), "#1: ghostty");
+
+    // VS Code: only user settings, never the cache-filled ~/.config/Code (#2).
+    let code = get("vscode").expect("vscode");
+    assert_eq!(code.entries.len(), 1);
+    assert!(code.entries[0].target.ends_with("User/settings.json"));
+    assert!(get("Code").is_none());
+
+    // Unknown folders are listed after known apps, unless show_unknown = false.
+    let mystery = pkgs.iter().position(|p| p.name == "mystery-app").unwrap();
+    let wez = pkgs.iter().position(|p| p.name == "wezterm").unwrap();
+    assert!(mystery > wez && get("mystery-app").unwrap().known.is_none());
+    let mut quiet = env.config.clone();
+    quiet.show_unknown = false;
+    assert!(scan::scan(&quiet).iter().all(|p| p.name != "mystery-app"));
+
+    // Adopting a multi-entry package keeps both files together.
+    ops::plan_adopt(&env.config, zsh).execute().unwrap();
+    assert!(env.repo().join("zsh/.zshrc").is_file());
+    assert!(env.repo().join("zsh/.zshenv").is_file());
+    assert_eq!(env.pkg("zsh", true).status(), PackageStatus::Stowed);
+}
+
+/// Repos created by v0.2 used names like `zshrc`; they keep working and the
+/// remaining files of the app are still offered.
+#[test]
+fn v0_2_package_names_stay_compatible() {
+    let env = Env::new();
+    env.write(&env.repo().join("zshrc/.zshrc"), "rc");
+    symlink(env.repo().join("zshrc/.zshrc"), env.home().join(".zshrc")).unwrap();
+    env.write(&env.home().join(".zshenv"), "env");
+
+    let pkgs = scan::scan(&env.config);
+    let old = pkgs
+        .iter()
+        .find(|p| p.name == "zshrc" && p.tracked)
+        .unwrap();
+    assert_eq!(old.status(), PackageStatus::Stowed);
+    let rest = pkgs.iter().find(|p| p.name == "zsh" && !p.tracked).unwrap();
+    assert_eq!(rest.entries.len(), 1, "only ~/.zshenv is left to adopt");
+    assert!(rest.entries[0].target.ends_with(".zshenv"));
 }

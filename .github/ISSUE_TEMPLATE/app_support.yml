@@ -2,6 +2,11 @@ name: 📦 App support
 description: LazyDot misses an app's config, or shows something that isn't config
 labels: ["area: discovery", "status: triage"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Known apps live in [`data/apps.toml`](https://github.com/itxmjr/LazyDot/blob/main/data/apps.toml).
+        Adding one is a small PR: copy an existing `[[app]]` entry. Feel free to open the PR directly!
   - type: input
     id: app
     attributes:

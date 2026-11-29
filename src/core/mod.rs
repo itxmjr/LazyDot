@@ -1,5 +1,6 @@
 //! Filesystem core: no UI code lives here.
 
+pub mod apps;
 pub mod fs_ops;
 pub mod model;
 pub mod ops;

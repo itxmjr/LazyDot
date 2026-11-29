@@ -12,7 +12,7 @@ A lazygit-style terminal UI for your dotfiles. LazyDot finds the configs in your
 
 ## ✨ Features
 
-- **Auto discovery**: lists `~/.config/*` apps, `~/.*rc` files and common files like `.gitconfig` and `.tmux.conf`. Browser profiles and caches are hidden.
+- **Knows your apps**: a built-in list of about 50 apps (shells, terminals, editors, window managers, git, tmux…) groups each app's files into one package, e.g. `.zshrc`, `.zshenv` and `~/.config/zsh` become `zsh`. Other `~/.config` folders are listed too, while browser profiles, caches and credential stores are hidden.
 - **Real link status**: every file shows as linked, not linked, conflict, untracked or managed by another tool. Status is read from the filesystem, never guessed.
 - **Adopt / Stow / Unstow / Restore**: move configs into the repo, link them on a new machine, remove links, or move everything back out.
 - **Preview before change**: every action shows the exact moves and links it will make and waits for `y`.
@@ -107,7 +107,7 @@ Press `?` inside LazyDot for the same list. The mouse works too: the wheel scrol
 
 ### Status icons
 
-`✓` stowed · `◐` partially stowed · `○` unstowed · `!` conflict · `+` untracked
+`✓` stowed · `◐` partially stowed · `○` unstowed · `!` conflict · `+` untracked · `?` untracked, not a known app
 
 ## ⚙️ Configuration
 
@@ -130,6 +130,7 @@ folding = true   # link whole folders when possible; false = link files one by o
 
 [ui]
 mouse = true
+show_unknown = true   # also list folders that aren't known apps
 ```
 
 | Setting | Default | Description |
@@ -139,6 +140,7 @@ mouse = true
 | `scan` | `[]` | Extra files or folders inside your home folder to offer for adoption |
 | `stow.folding` | `true` | GNU Stow tree folding. Shared folders like `~/.config` and `~/.local/bin` are never folded |
 | `ui.mouse` / `--no-mouse` | `true` | Mouse support in the TUI |
+| `ui.show_unknown` | `true` | Also list `~/.config` folders and `~/.*rc` files that aren't [known apps](data/apps.toml) |
 | `--config` / `LAZYDOT_CONFIG` | | Use a different config file |
 | `--dry-run` | off | Show plans without changing files |
 | Backups | `$XDG_STATE_HOME/lazydot/backups/<timestamp>/` | Where files that were in the way are moved |
@@ -148,19 +150,23 @@ Unknown keys are reported as errors, so a typo never silently does nothing.
 ## 📂 Project Structure
 
 ```text
+data/
+└── apps.toml        # Known apps + ignored folders (easy to contribute to)
 src/
 ├── main.rs          # Binary entry point
 ├── lib.rs           # Library root
 ├── cli.rs           # clap CLI and subcommands
-├── config.rs        # Paths: home, repo, backups
+├── config.rs        # Config file, paths, precedence
 ├── core/            # Filesystem logic, no UI code
 │   ├── model.rs     # Package / Entry / status types
+│   ├── apps.rs      # Loads the known-apps catalog
 │   ├── scan.rs      # Repo walk (Stow-style) + $HOME discovery
 │   ├── ops.rs       # adopt / stow / unstow / restore → Plan
 │   ├── plan.rs      # Plan execution with rollback
 │   └── fs_ops.rs    # Safe move, backups, timestamps
 └── tui/             # Ratatui front end
     ├── app.rs       # State machine (testable, no I/O)
+    ├── keymap.rs    # Every keybinding (help + README are generated from it)
     ├── ui.rs        # Rendering
     └── theme.rs     # Colors
 tests/

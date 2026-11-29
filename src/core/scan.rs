@@ -5,53 +5,11 @@
 //! `<repo>/<package>/<path relative to $HOME>`, e.g. `~/.dotfiles/nvim/.config/nvim/init.lua`.
 
 use crate::config::Config;
-use crate::core::fs_ops;
 use crate::core::model::{Entry, EntryState, Occupant, Package};
+use crate::core::{apps, fs_ops};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-
-/// Directories in ~/.config that hold caches, app state or huge profiles
-/// rather than hand-written configuration. They are hidden from discovery.
-const IGNORED_CONFIG_DIRS: &[&str] = &[
-    "BraveSoftware",
-    "Code",
-    "Code - OSS",
-    "Cursor",
-    "Electron",
-    "Signal",
-    "Slack",
-    "VSCodium",
-    "chromium",
-    "dconf",
-    "discord",
-    "enchant",
-    "evolution",
-    "google-chrome",
-    "google-chrome-beta",
-    "ibus",
-    "lazydot",
-    "microsoft-edge",
-    "pulse",
-    "session",
-    "spotify",
-    "systemd",
-    "vivaldi",
-];
-
-/// Single files in $HOME (besides `.*rc`) that are commonly managed.
-const KNOWN_HOME_FILES: &[&str] = &[
-    ".bash_profile",
-    ".bash_aliases",
-    ".gitconfig",
-    ".gitignore_global",
-    ".profile",
-    ".tmux.conf",
-    ".Xresources",
-    ".xprofile",
-    ".zprofile",
-    ".zshenv",
-];
 
 /// Folders under $HOME shared by many apps. They are never "folded" into a
 /// single symlink: if one is missing it is created as a real directory and
@@ -80,7 +38,7 @@ pub fn scan(config: &Config) -> Vec<Package> {
         .iter()
         .flat_map(|p| p.entries.iter().map(|e| e.target.clone()))
         .collect();
-    // A candidate is claimed if it is a tracked target, lives inside one, or
+    // An entry is claimed if it is a tracked target, lives inside one, or
     // contains one (e.g. a real ~/.config/nvim dir holding a linked init.lua).
     let is_claimed = |target: &Path| {
         claimed
@@ -88,16 +46,20 @@ pub fn scan(config: &Config) -> Vec<Package> {
             .any(|c| target.starts_with(c) || c.starts_with(target))
     };
 
-    packages.extend(
-        discover(config)
-            .into_iter()
-            .filter(|p| p.entries.iter().all(|e| !is_claimed(&e.target))),
-    );
+    // Filter per entry, not per package: a v0.2 repo with a `zshrc` package
+    // still leaves ~/.zshenv offered under the known `zsh` app.
+    for mut pkg in discover(config) {
+        pkg.entries.retain(|e| !is_claimed(&e.target));
+        if !pkg.entries.is_empty() {
+            packages.push(pkg);
+        }
+    }
 
-    // Tracked packages first, then alphabetical.
+    // Tracked first, then known apps, then everything else; alphabetical.
     packages.sort_by(|a, b| {
         b.tracked
             .cmp(&a.tracked)
+            .then_with(|| b.known.is_some().cmp(&a.known.is_some()))
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
     packages
@@ -108,6 +70,7 @@ pub fn scan_repo(config: &Config) -> Vec<Package> {
     let Ok(read) = fs::read_dir(&config.dotfiles_repo) else {
         return Vec::new();
     };
+    let catalog = apps::catalog();
     let mut packages: Vec<Package> = read
         .flatten()
         .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
@@ -116,8 +79,10 @@ pub fn scan_repo(config: &Config) -> Vec<Package> {
             let mut entries = Vec::new();
             let home = &config.home_dir;
             collect_units(&e.path(), home, home, config.folding, &mut entries);
+            let name = e.file_name().to_string_lossy().into_owned();
             Package {
-                name: e.file_name().to_string_lossy().into_owned(),
+                known: catalog.get(&name),
+                name,
                 tracked: true,
                 entries,
             }
@@ -222,66 +187,114 @@ pub fn classify(source: &Path, target: &Path) -> EntryState {
     }
 }
 
-/// Untracked config candidates in $HOME.
+/// Untracked config candidates in $HOME:
+/// 1. known apps from `data/apps.toml` (one package per app, several entries),
+/// 2. other `~/.config/*` folders and `~/.*rc` files (if `ui.show_unknown`),
+/// 3. extra paths from the config file's `scan` list.
 pub fn discover(config: &Config) -> Vec<Package> {
     let home = &config.home_dir;
-    let mut found = Vec::new();
+    let catalog = apps::catalog();
+    let mut packages: Vec<Package> = Vec::new();
 
-    // ~/.config/<app>
-    if let Ok(read) = fs::read_dir(home.join(".config")) {
-        for entry in read.flatten() {
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if IGNORED_CONFIG_DIRS.contains(&name.as_str()) || !entry.path().is_dir() {
-                continue;
-            }
-            found.push((name, entry.path()));
-        }
-    }
-
-    // ~/.*rc and well-known single files
-    if let Ok(read) = fs::read_dir(home) {
-        for entry in read.flatten() {
-            let file_name = entry.file_name().to_string_lossy().into_owned();
-            let is_rc = file_name.starts_with('.') && file_name.ends_with("rc");
-            let known = KNOWN_HOME_FILES.contains(&file_name.as_str());
-            if (is_rc || known) && entry.path().is_file() {
-                found.push((file_name.trim_start_matches('.').to_string(), entry.path()));
+    // Every known location, present or not, so generic discovery never
+    // offers the same thing twice (e.g. ~/.config/Code around VS Code's
+    // settings.json, or ~/.config/emacs around init.el).
+    let mut known_paths: Vec<PathBuf> = Vec::new();
+    for app in &catalog.apps {
+        let mut entries = Vec::new();
+        for loc in app.locations() {
+            let target = config.expand(loc);
+            known_paths.push(target.clone());
+            if fs_ops::exists_no_follow(&target) {
+                entries.push(candidate(target));
             }
         }
+        if !entries.is_empty() {
+            packages.push(Package {
+                name: app.name.clone(),
+                tracked: false,
+                known: Some(app),
+                entries,
+            });
+        }
     }
+    let covered = |p: &Path| {
+        known_paths
+            .iter()
+            .any(|k| k == p || k.starts_with(p) || p.starts_with(k))
+    };
 
-    // Extra paths from the config file's `scan` list.
+    let mut generic: Vec<(String, PathBuf)> = Vec::new();
+    if config.show_unknown {
+        if let Ok(read) = fs::read_dir(home.join(".config")) {
+            for entry in read.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let path = entry.path();
+                if path.is_dir() && !catalog.is_ignored_config_dir(&name) && !covered(&path) {
+                    generic.push((name, path));
+                }
+            }
+        }
+        if let Ok(read) = fs::read_dir(home) {
+            for entry in read.flatten() {
+                let file_name = entry.file_name().to_string_lossy().into_owned();
+                let path = entry.path();
+                let is_rc = file_name.starts_with('.') && file_name.ends_with("rc");
+                if is_rc && path.is_file() && !covered(&path) {
+                    generic.push((file_name.trim_start_matches('.').to_string(), path));
+                }
+            }
+        }
+    }
     for path in &config.extra_scan {
-        if fs_ops::exists_no_follow(path) && !found.iter().any(|(_, p)| p == path) {
-            found.push((package_name_for(path, home), path.clone()));
+        if fs_ops::exists_no_follow(path) {
+            generic.push((package_name_for(path, home), path.clone()));
         }
     }
 
-    found
-        .into_iter()
-        .filter(|(_, path)| {
-            !config.is_ignored(path)
-                && !fs_ops::is_within(path, &config.dotfiles_repo)
-                && !fs_ops::is_within(&config.dotfiles_repo, path)
-                && !fs_ops::is_within(path, &config.backup_dir)
-        })
-        .map(|(name, target)| {
-            let state = if fs_ops::is_symlink(&target) {
-                EntryState::ForeignLink(fs::read_link(&target).unwrap_or_default())
-            } else {
-                EntryState::Untracked
-            };
-            Package {
+    for (name, target) in generic {
+        let already = packages
+            .iter()
+            .any(|p| p.entries.iter().any(|e| e.target == target));
+        if already {
+            continue;
+        }
+        // Same name as an existing candidate (e.g. ~/.config/vim next to the
+        // known `vim` app): add to it instead of showing two rows.
+        match packages.iter_mut().find(|p| p.name == name) {
+            Some(pkg) => pkg.entries.push(candidate(target)),
+            None => packages.push(Package {
                 name,
                 tracked: false,
-                entries: vec![Entry {
-                    target,
-                    source: None,
-                    state,
-                }],
-            }
-        })
-        .collect()
+                known: None,
+                entries: vec![candidate(target)],
+            }),
+        }
+    }
+
+    for pkg in &mut packages {
+        pkg.entries.retain(|e| {
+            !config.is_ignored(&e.target)
+                && !fs_ops::is_within(&e.target, &config.dotfiles_repo)
+                && !fs_ops::is_within(&config.dotfiles_repo, &e.target)
+                && !fs_ops::is_within(&e.target, &config.backup_dir)
+        });
+    }
+    packages.retain(|p| !p.entries.is_empty());
+    packages
+}
+
+fn candidate(target: PathBuf) -> Entry {
+    let state = if fs_ops::is_symlink(&target) {
+        EntryState::ForeignLink(fs::read_link(&target).unwrap_or_default())
+    } else {
+        EntryState::Untracked
+    };
+    Entry {
+        target,
+        source: None,
+        state,
+    }
 }
 
 #[cfg(test)]

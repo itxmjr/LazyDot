@@ -34,6 +34,9 @@ folding = true
 [ui]
 # Capture the mouse (wheel scrolls, click selects). `--no-mouse` overrides.
 mouse = true
+# Also list ~/.config folders and ~/.*rc files that aren't in LazyDot's
+# list of known apps.
+show_unknown = true
 "#;
 
 /// The config file as written by the user. Unknown keys are an error so
@@ -64,11 +67,15 @@ impl Default for StowSection {
 #[serde(deny_unknown_fields, default)]
 pub struct UiSection {
     pub mouse: bool,
+    pub show_unknown: bool,
 }
 
 impl Default for UiSection {
     fn default() -> Self {
-        Self { mouse: true }
+        Self {
+            mouse: true,
+            show_unknown: true,
+        }
     }
 }
 
@@ -86,6 +93,8 @@ pub struct Config {
     pub folding: bool,
     /// Mouse capture in the TUI (`ui.mouse`, before `--no-mouse`).
     pub mouse: bool,
+    /// List `~/.config` folders and `~/.*rc` files that aren't known apps.
+    pub show_unknown: bool,
     /// The config file that was loaded, if any.
     pub config_file: Option<PathBuf>,
     /// Non-fatal problems found while loading (shown in the log pane).
@@ -104,6 +113,7 @@ impl Config {
             extra_scan: Vec::new(),
             folding: true,
             mouse: true,
+            show_unknown: true,
             config_file: None,
             warnings: Vec::new(),
         }
@@ -128,6 +138,7 @@ impl Config {
         }
         self.folding = file.stow.folding;
         self.mouse = file.ui.mouse;
+        self.show_unknown = file.ui.show_unknown;
         Ok(self)
     }
 

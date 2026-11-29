@@ -1,0 +1,323 @@
+# Known apps for LazyDot discovery.
+#
+# Each [[app]] becomes one package in the TUI. Only paths that exist on the
+# machine are shown. Want your app supported? Add an entry and open a PR:
+#
+#   name    package name, also the folder in your dotfiles repo (lowercase)
+#   display human-friendly name
+#   paths   config locations, always starting with "~/"
+#   macos   extra locations used only on macOS (optional)
+#   fold    false = never link the app's folder as a whole, only files (optional,
+#           for apps whose config folder also collects caches)
+#
+# Keep entries sorted by name. `cargo test` checks the file.
+
+[[app]]
+name = "aerospace"
+display = "AeroSpace"
+paths = ["~/.aerospace.toml", "~/.config/aerospace"]
+
+[[app]]
+name = "alacritty"
+display = "Alacritty"
+paths = ["~/.config/alacritty", "~/.alacritty.toml"]
+
+[[app]]
+name = "atuin"
+display = "Atuin"
+paths = ["~/.config/atuin"]
+
+[[app]]
+name = "bash"
+display = "Bash"
+paths = ["~/.bashrc", "~/.bash_profile", "~/.bash_aliases", "~/.bash_logout"]
+
+[[app]]
+name = "bat"
+display = "bat"
+paths = ["~/.config/bat"]
+
+[[app]]
+name = "btop"
+display = "btop"
+paths = ["~/.config/btop"]
+
+[[app]]
+name = "direnv"
+display = "direnv"
+paths = ["~/.config/direnv"]
+
+[[app]]
+name = "dunst"
+display = "Dunst"
+paths = ["~/.config/dunst"]
+
+[[app]]
+name = "emacs"
+display = "Emacs"
+paths = [
+  "~/.emacs",
+  "~/.emacs.d/init.el",
+  "~/.emacs.d/early-init.el",
+  "~/.config/emacs/init.el",
+  "~/.config/emacs/early-init.el",
+]
+
+[[app]]
+name = "fastfetch"
+display = "fastfetch"
+paths = ["~/.config/fastfetch"]
+
+[[app]]
+name = "fish"
+display = "fish"
+paths = ["~/.config/fish"]
+
+[[app]]
+name = "foot"
+display = "foot"
+paths = ["~/.config/foot"]
+
+[[app]]
+name = "gh"
+display = "GitHub CLI (settings only)"
+paths = ["~/.config/gh/config.yml"]
+
+[[app]]
+name = "ghostty"
+display = "Ghostty"
+paths = ["~/.config/ghostty"]
+macos = ["~/Library/Application Support/com.mitchellh.ghostty"]
+
+[[app]]
+name = "git"
+display = "Git"
+paths = ["~/.gitconfig", "~/.gitignore_global", "~/.config/git"]
+
+[[app]]
+name = "helix"
+display = "Helix"
+paths = ["~/.config/helix"]
+
+[[app]]
+name = "hyprland"
+display = "Hyprland"
+paths = ["~/.config/hypr"]
+
+[[app]]
+name = "i3"
+display = "i3"
+paths = ["~/.config/i3", "~/.i3"]
+
+[[app]]
+name = "karabiner"
+display = "Karabiner-Elements"
+paths = ["~/.config/karabiner"]
+
+[[app]]
+name = "kitty"
+display = "kitty"
+paths = ["~/.config/kitty"]
+
+[[app]]
+name = "lazygit"
+display = "lazygit"
+paths = ["~/.config/lazygit"]
+macos = ["~/Library/Application Support/lazygit"]
+
+[[app]]
+name = "mako"
+display = "mako"
+paths = ["~/.config/mako"]
+
+[[app]]
+name = "mpv"
+display = "mpv"
+paths = ["~/.config/mpv"]
+
+[[app]]
+name = "neofetch"
+display = "Neofetch"
+paths = ["~/.config/neofetch"]
+
+[[app]]
+name = "npm"
+display = "npm"
+paths = ["~/.npmrc"]
+
+[[app]]
+name = "nushell"
+display = "Nushell"
+paths = ["~/.config/nushell"]
+macos = ["~/Library/Application Support/nushell"]
+
+[[app]]
+name = "nvim"
+display = "Neovim"
+paths = ["~/.config/nvim"]
+
+[[app]]
+name = "picom"
+display = "picom"
+paths = ["~/.config/picom", "~/.config/picom.conf"]
+
+[[app]]
+name = "polybar"
+display = "Polybar"
+paths = ["~/.config/polybar"]
+
+[[app]]
+name = "profile"
+display = "Login shell profile"
+paths = ["~/.profile"]
+
+[[app]]
+name = "ranger"
+display = "ranger"
+paths = ["~/.config/ranger"]
+
+[[app]]
+name = "readline"
+display = "Readline"
+paths = ["~/.inputrc"]
+
+[[app]]
+name = "rofi"
+display = "Rofi"
+paths = ["~/.config/rofi"]
+
+[[app]]
+name = "skhd"
+display = "skhd"
+paths = ["~/.skhdrc", "~/.config/skhd"]
+
+[[app]]
+name = "ssh"
+display = "SSH client config (no keys)"
+paths = ["~/.ssh/config"]
+
+[[app]]
+name = "starship"
+display = "Starship"
+paths = ["~/.config/starship.toml"]
+
+[[app]]
+name = "sway"
+display = "Sway"
+paths = ["~/.config/sway"]
+
+[[app]]
+name = "tmux"
+display = "tmux"
+paths = ["~/.tmux.conf", "~/.config/tmux"]
+
+[[app]]
+name = "vim"
+display = "Vim"
+paths = ["~/.vimrc", "~/.vim"]
+
+[[app]]
+name = "vscode"
+display = "VS Code (user settings)"
+paths = [
+  "~/.config/Code/User/settings.json",
+  "~/.config/Code/User/keybindings.json",
+  "~/.config/Code/User/snippets",
+]
+macos = [
+  "~/Library/Application Support/Code/User/settings.json",
+  "~/Library/Application Support/Code/User/keybindings.json",
+  "~/Library/Application Support/Code/User/snippets",
+]
+fold = false
+
+[[app]]
+name = "waybar"
+display = "Waybar"
+paths = ["~/.config/waybar"]
+
+[[app]]
+name = "wezterm"
+display = "WezTerm"
+paths = ["~/.wezterm.lua", "~/.config/wezterm"]
+
+[[app]]
+name = "wofi"
+display = "Wofi"
+paths = ["~/.config/wofi"]
+
+[[app]]
+name = "xorg"
+display = "X11 session"
+paths = ["~/.xinitrc", "~/.Xresources", "~/.xprofile"]
+
+[[app]]
+name = "yabai"
+display = "yabai"
+paths = ["~/.yabairc", "~/.config/yabai"]
+
+[[app]]
+name = "yazi"
+display = "Yazi"
+paths = ["~/.config/yazi"]
+
+[[app]]
+name = "zed"
+display = "Zed"
+paths = ["~/.config/zed"]
+
+[[app]]
+name = "zellij"
+display = "Zellij"
+paths = ["~/.config/zellij"]
+
+[[app]]
+name = "zsh"
+display = "Zsh"
+paths = ["~/.zshrc", "~/.zshenv", "~/.zprofile", "~/.zlogin", "~/.zlogout", "~/.config/zsh"]
+
+# ~/.config folders that hold caches, app state, credentials or huge
+# profiles rather than hand-written config. Hidden from discovery.
+[ignore]
+config_dirs = [
+  "1Password",
+  "Bitwarden",
+  "BraveSoftware",
+  "Code",
+  "Code - OSS",
+  "Cursor",
+  "Docker Desktop",
+  "Electron",
+  "Element",
+  "GIMP",
+  "JetBrains",
+  "Microsoft",
+  "Postman",
+  "Signal",
+  "Slack",
+  "Unity",
+  "VSCodium",
+  "chromium",
+  "dconf",
+  "discord",
+  "enchant",
+  "evolution",
+  "gcloud",
+  "google-chrome",
+  "google-chrome-beta",
+  "ibus",
+  "kdeconnect",
+  "lazydot",
+  "libreoffice",
+  "microsoft-edge",
+  "obsidian",
+  "op",
+  "pulse",
+  "session",
+  "spotify",
+  "systemd",
+  "teams-for-linux",
+  "unity3d",
+  "vivaldi",
+  "zoom",
+]
